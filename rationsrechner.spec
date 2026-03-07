@@ -1,0 +1,58 @@
+# -*- mode: python ; coding: utf-8 -*-
+# PyInstaller-Spec für den Gurktaler Pferdefutter-Rationsrechner
+# Build-Befehl (aus lokalem Verzeichnis):
+#   pyinstaller rationsrechner.spec
+
+from PyInstaller.building.build_main import Analysis, PYZ, EXE, COLLECT
+import os
+
+# Projektverzeichnis (absolut, damit der Spec auch aus C:\Build funktioniert)
+PROJECT_DIR = os.path.dirname(os.path.abspath(SPEC))  # noqa: F821
+
+a = Analysis(
+    [os.path.join(PROJECT_DIR, 'main.py')],
+    pathex=[PROJECT_DIR],
+    binaries=[],
+    datas=[
+        # views-Package muss explizit eingebunden werden
+        (os.path.join(PROJECT_DIR, 'views'), 'views'),
+        # Seed-Datenbank (nur Stammdaten; Benutzerdaten landen in APPDATA)
+        (os.path.join(PROJECT_DIR, 'rationsrechner.db'), '.'),
+    ],
+    hiddenimports=[
+        'PyQt6.sip',
+        'PyQt6.QtPrintSupport',  # wird von reportlab/QPrinter benötigt
+    ],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[],
+    noarchive=False,
+)
+
+pyz = PYZ(a.pure)
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name='Rationsrechner',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=True,
+    upx_exclude=[],
+    # --windowed: kein Konsolfenster
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    # Icon: assets/icon.ico falls vorhanden, sonst weglassen
+    icon=os.path.join(PROJECT_DIR, 'assets', 'icon.ico')
+        if os.path.exists(os.path.join(PROJECT_DIR, 'assets', 'icon.ico'))
+        else None,
+)

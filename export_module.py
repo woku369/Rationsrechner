@@ -535,6 +535,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     ]))
     story.append(stockmass_row)
     story.append(Spacer(1, 1*mm))
+    story.append(checkbox_zeile("Stute", "Hengst", "Wallach",
                                 vorsatz="Geschlecht:"))
     story.append(Spacer(1, 1.5*mm))
     story.append(checkbox_zeile(

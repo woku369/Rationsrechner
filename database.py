@@ -5,10 +5,24 @@ Pferde-Rationsrechner
 
 import sqlite3
 import os
+import sys
+import shutil
 from pathlib import Path
 from datetime import datetime
 
-DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
+# Im frozen-Modus (PyInstaller-EXE) liegt die Datenbank unter
+# %APPDATA%\Rationsrechner\rationsrechner.db — persistent über Updates.
+# Beim ersten Start wird die Seed-DB aus dem Bundle-Verzeichnis dorthin kopiert.
+if getattr(sys, "frozen", False):
+    _appdata = Path(os.environ.get("APPDATA", Path.home())) / "Rationsrechner"
+    _appdata.mkdir(parents=True, exist_ok=True)
+    DB_PATH = _appdata / "rationsrechner.db"
+    # Seed-Datenbank aus dem extrahierten Bundle-Verzeichnis kopieren (nur wenn nötig)
+    _bundle_db = Path(sys._MEIPASS) / "rationsrechner.db"  # type: ignore[attr-defined]
+    if not DB_PATH.exists() and _bundle_db.exists():
+        shutil.copy2(_bundle_db, DB_PATH)
+else:
+    DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
 
 
 def get_connection() -> sqlite3.Connection:

@@ -1,0 +1,10 @@
+# Gurktaler Pferdefutter-Rationsrechner
+# Python 3.13 · Windows 10/11 64-Bit
+# Stand: März 2026
+
+PyQt6>=6.10.2
+openpyxl>=3.1.5
+reportlab>=4.4.3
+
+# Build-Werkzeug (nur für Entwickler, nicht zur Laufzeit nötig)
+pyinstaller>=6.0

@@ -5,7 +5,7 @@
 
 ---
 
-## Aktueller Stand (v0.3 — März 2026)
+## Aktueller Stand (v0.4 — März 2026)
 
 | Modul | Status |
 |---|---|
@@ -20,6 +20,10 @@
 | Export XLSX + PDF (inkl. Diff-%) | ✅ fertig |
 | Erhebungsblatt PDF (Leerformular) | ✅ fertig |
 | Eisen in allen Ausgaben | ✅ fertig |
+| **Winter/Sommer/Ganzjahr-Saisonrationen** | ✅ fertig (v0.4) |
+| **Gedämpftes Heu in Qualitäten (Auto-Seeding)** | ✅ fertig (v0.4) |
+| **Stockmaß (cm) + Rassenindex-Bewertung (KI)** | ✅ fertig (v0.4) |
+| **Preis/kg aller Futtermittel + Rationskostenberechnung** | ✅ fertig (v0.4) |
 
 ---
 
@@ -115,7 +119,7 @@ Inno Setup → einzelne Input-`.exe` → Output: `Rationsrechner_Setup_v1.0.exe`
 
 ## Phase 2 — Qualität & Stabilität (Q2 2026)
 
-- [ ] **requirements.txt** vervollständigen (`PyQt6`, `openpyxl`, `reportlab`, Versionen pinnen)
+- [x] **requirements.txt** vervollständigen (`PyQt6`, `openpyxl`, `reportlab`, Versionen pinnen)
 - [ ] **Automatische Tests** — `pytest` für Bedarfsberechnung (K1–K6 Regressionen)
 - [ ] **Fehler-Logging** in `APPDATA\Rationsrechner\error.log` (statt stiller Ausnahmen)
 - [ ] **Auto-Backup** der DB vor jedem Update auf neue Schema-Version
