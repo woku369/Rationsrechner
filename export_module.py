@@ -646,27 +646,30 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
 
     _CRW = dict(font_size=7.5, line_height=10, box_size=5.5)
     weide_sommer = [
-        sub_header("\u2600\ufe0f  Sommer", SOMMER_BLAU),
-        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)"], **_CRW),
-        _CheckboxRow(["Weide (begrenzt)", "Weide (\u00fcppig)"], **_CRW),
-        _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)", "abends (<6 h)", "ganztags"],
-                     vorsatz="Zeiten:", **_CRW),
-        _CheckboxRow(["ganzj\u00e4hrig", "Saisonal:"], vorsatz="Periode:", **_CRW),
+        sub_header("\u2600\ufe0f  Sommer", SOMMER_BLAU),                          # [0]
+        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)"], **_CRW),        # [1]
+        _CheckboxRow(["Weide (begrenzt)", "Weide (\u00fcppig)"], **_CRW),         # [2]
+        _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)"],
+                     vorsatz="Zeiten:", **_CRW),                                  # [3]
+        _CheckboxRow(["abends (<6 h)", "ganztags"], **_CRW),                      # [4]
+        _CheckboxRow(["ganzj\u00e4hrig", "Saisonal:"], vorsatz="Periode:", **_CRW),  # [5]
     ]
     weide_winter = [
-        sub_header("\u2744\ufe0f  Winter", WINTER_BLAU),
-        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)"], **_CRW),
-        _CheckboxRow(["Weide wenn m\u00f6gl.", "Paddock mit Raufutter"], **_CRW),
-        _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)", "abends (<6 h)", "gar nicht"],
-                     vorsatz="Zeiten:", **_CRW),
-        Spacer(1, 2*mm),
+        sub_header("\u2744\ufe0f  Winter", WINTER_BLAU),                          # [0]
+        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)"], **_CRW),        # [1]
+        _CheckboxRow(["Weide wenn m\u00f6gl.", "Paddock mit Raufutter"], **_CRW), # [2]
+        _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)"],
+                     vorsatz="Zeiten:", **_CRW),                                  # [3]
+        _CheckboxRow(["abends (<6 h)", "gar nicht"], **_CRW),                     # [4]
+        Spacer(1, 2*mm),                                                           # [5]
     ]
     weide_split = Table(
         [[weide_sommer[0], weide_winter[0]],
          [weide_sommer[1], weide_winter[1]],
          [weide_sommer[2], weide_winter[2]],
          [weide_sommer[3], weide_winter[3]],
-         [weide_sommer[4], weide_winter[4]]],
+         [weide_sommer[4], weide_winter[4]],
+         [weide_sommer[5], weide_winter[5]]],
         colWidths=[(PAGE_W / 2) - 1*mm, (PAGE_W / 2) - 1*mm])
     weide_split.setStyle(TableStyle([
         ("VALIGN",        (0, 0), (-1, -1), "TOP"),
