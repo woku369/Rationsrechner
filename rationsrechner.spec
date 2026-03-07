@@ -20,8 +20,15 @@ a = Analysis(
         (os.path.join(PROJECT_DIR, 'rationsrechner.db'), '.'),
     ],
     hiddenimports=[
+        # Eigene Module – werden per lazy import (innerhalb von Funktionen)
+        # eingebunden und deshalb von PyInstaller nicht automatisch erkannt.
+        'export_module',
+        'database',
+        'bedarfsberechnung',
+        'optimierung',
+        # PyQt6-Extras
         'PyQt6.sip',
-        'PyQt6.QtPrintSupport',  # wird von reportlab/QPrinter benötigt
+        'PyQt6.QtPrintSupport',
     ],
     hookspath=[],
     hooksconfig={},
