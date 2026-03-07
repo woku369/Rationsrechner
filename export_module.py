@@ -488,26 +488,19 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     ]))
     story.append(block1)
 
-    KG_LABEL = 2.8*cm
-    KG_LINE  = 3.5*cm
-    KG_UNIT  = 4.0*cm
+    KG_LABEL  = 2.8*cm
+    KG_LINE   = 3.5*cm
+    CB_W      = 3.5*cm   # gewogen/geschätzt
     ALT_LABEL = 1.8*cm
-    ALT_LINE  = 2.2*cm
     ALT_UNIT  = 1.2*cm
-    BCS_LABEL = PAGE_W - KG_LABEL - KG_LINE - KG_UNIT - ALT_LABEL - ALT_LINE - ALT_UNIT - 1.8*cm
-    BCS_LINE  = 1.8*cm
+    ALT_LINE  = PAGE_W - KG_LABEL - KG_LINE - 0.5*cm - CB_W - ALT_LABEL - ALT_UNIT
 
     block2 = Table([
         eingabe_zeile("Körpergewicht:", KG_LINE, "kg") +
         [Paragraph("(", s_body), _CheckboxRow(["gewogen", "geschätzt"], font_size=7.5, line_height=10, box_size=5.5)] +
-        eingabe_zeile("Alter:", ALT_LINE, "Jahre") +
-        [Paragraph("BCS (1–9):", s_body),
-         Table([[""]], colWidths=[BCS_LINE], rowHeights=[4*mm],
-               style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
-                      ("BOTTOMPADDING",(0,0),(-1,-1),0)])],
-    ], colWidths=[KG_LABEL, KG_LINE, 0.5*cm, 3.5*cm,
-                  ALT_LABEL, ALT_LINE, ALT_UNIT,
-                  BCS_LABEL, BCS_LINE])
+        eingabe_zeile("Alter:", ALT_LINE, "Jahre"),
+    ], colWidths=[KG_LABEL, KG_LINE, 0.5*cm, CB_W,
+                  ALT_LABEL, ALT_LINE, ALT_UNIT])
     block2.setStyle(TableStyle([
         ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
         ("TOPPADDING",    (0, 0), (-1, -1), 1),
@@ -573,7 +566,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     story.append(sektion("2  |  Gesundheit & besondere Diagnosen"))
     story.append(Spacer(1, 1*mm))
     story.append(checkbox_zeile(
-        "EMS", "Cushing / PPID", "PSSM1", "PSSM2 / MIM",
+        "Insulinresistenz / EMS", "Cushing-Syndrom", "PSSM1", "PSSM2 / MIM",
         "Hufrehe (akut)", "Hufrehe (chron.)", "Magengeschwüre"))
     story.append(Spacer(1, 0.8*mm))
     story.append(checkbox_zeile(
@@ -607,7 +600,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     story.append(sektion("3  |  Haltung & Bewegung"))
     story.append(Spacer(1, 1*mm))
     story.append(checkbox_zeile(
-        "Einzelbox", "Gruppenbox", "Offenstall", "Paddockbox",
+        "Boxenhaltung", "Offenstall", "Paddockbox",
         "Aktivstall / Laufstall",
         vorsatz="Haltungsform:"))
     story.append(Spacer(1, 0.8*mm))
@@ -651,30 +644,29 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         ]))
         return t
 
+    _CRW = dict(font_size=7.5, line_height=10, box_size=5.5)
     weide_sommer = [
         sub_header("\u2600\ufe0f  Sommer", SOMMER_BLAU),
-        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)",
-                      "Weide (begrenzt)", "Weide (üppig)"],
-                     font_size=7.5, line_height=10, box_size=5.5),
+        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)"], **_CRW),
+        _CheckboxRow(["Weide (begrenzt)", "Weide (\u00fcppig)"], **_CRW),
         _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)", "abends (<6 h)", "ganztags"],
-                     vorsatz="Zeiten:", font_size=7.5, line_height=10, box_size=5.5),
-        _CheckboxRow(["ganzjährig", "Saisonal:"],
-                     vorsatz="Periode:", font_size=7.5, line_height=10, box_size=5.5),
+                     vorsatz="Zeiten:", **_CRW),
+        _CheckboxRow(["ganzj\u00e4hrig", "Saisonal:"], vorsatz="Periode:", **_CRW),
     ]
     weide_winter = [
         sub_header("\u2744\ufe0f  Winter", WINTER_BLAU),
-        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)",
-                      "Weide wenn mögl.", "Paddock mit Raufutter"],
-                     font_size=7.5, line_height=10, box_size=5.5),
+        _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)"], **_CRW),
+        _CheckboxRow(["Weide wenn m\u00f6gl.", "Paddock mit Raufutter"], **_CRW),
         _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)", "abends (<6 h)", "gar nicht"],
-                     vorsatz="Zeiten:", font_size=7.5, line_height=10, box_size=5.5),
-        Spacer(1, 3*mm),
+                     vorsatz="Zeiten:", **_CRW),
+        Spacer(1, 2*mm),
     ]
     weide_split = Table(
         [[weide_sommer[0], weide_winter[0]],
          [weide_sommer[1], weide_winter[1]],
          [weide_sommer[2], weide_winter[2]],
-         [weide_sommer[3], weide_winter[3]]],
+         [weide_sommer[3], weide_winter[3]],
+         [weide_sommer[4], weide_winter[4]]],
         colWidths=[(PAGE_W / 2) - 1*mm, (PAGE_W / 2) - 1*mm])
     weide_split.setStyle(TableStyle([
         ("VALIGN",        (0, 0), (-1, -1), "TOP"),
@@ -693,7 +685,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     story.append(sektion("5  |  Grundfutter / Heu / Raufutter"))
     story.append(Spacer(1, 1*mm))
     story.append(Paragraph(
-        "Heu, Heulage, Stroh, Heucobs, Häcksel, gedämpftes Heu usw. – getrennt nach Saison eintragen.",
+        "Heu, Heulage, Stroh, Heucobs, gedämpftes Heu usw. – getrennt nach Saison eintragen.",
         s_klein))
     story.append(Spacer(1, 0.8*mm))
 
@@ -773,19 +765,19 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     beob_data = [
         [Paragraph("Fressverhalten:", s_body),
          checkbox_zeile("normal", "wählerisch", "hastig / gierig",
-                        "träge / wenig Appetit", "Kotwasser"),
+                        "träge / wenig Appetit"),
          ],
         [Paragraph("Kotbeschaffenheit:", s_body),
          checkbox_zeile("normal", "zu fest / trocken",
-                        "zu weich / breiig", "Pfützenbildung", "unregelmäßig"),
+                        "zu weich / breiig", "Pfützenbildung", "unregelmäßig", "Kotwasser"),
          ],
         [Paragraph("Fellbild:", s_body),
          checkbox_zeile("glänzend / gepflegt", "matt / stumpf",
                         "Sommerfellwechsel verspätet", "auffällig"),
          ],
         [Paragraph("Körperkondition:", s_body),
-         checkbox_zeile("sehr gut", "gut", "mittel / dürr",
-                        "zu dünn (BCS ≤ 4)", "zu fett (BCS ≥ 7)"),
+         checkbox_zeile("sehr gut", "gut", "mittel",
+                        "zu dünn", "zu fett"),
          ],
         [Paragraph("Allgemeinzustand:", s_body),
          checkbox_zeile("sehr gut", "gut", "mittel",
@@ -849,14 +841,6 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     ]))
     story.append(unt_table)
     story.append(Spacer(1, 1.5*mm))
-
-    # Fußzeile
-    story.append(linie(dicke=0.4))
-    story.append(Paragraph(
-        "Gurktaler Pferdefutter-Rationsrechner  |  "
-        "Dieses Formular dient der internen Datenhaltung und Fütterungsberatung.  |  "
-        "Alle Angaben vertraulich behandeln.",
-        s_footer))
 
     doc.build(story)
 
