@@ -52,6 +52,50 @@ def init_db():
                 conn.execute(f"ALTER TABLE rationen ADD COLUMN {col} {typ}")
             except Exception:
                 pass
+        # Migration: rationen — Saison (Ganzjahr / Sommer / Winter)
+        try:
+            conn.execute("ALTER TABLE rationen ADD COLUMN saison TEXT DEFAULT 'Ganzjahr'")
+        except Exception:
+            pass
+        # Migration: rationen — Heu-Preis für Kostenberechnung
+        try:
+            conn.execute("ALTER TABLE rationen ADD COLUMN heu_preis_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: pferde — Stockmaß in cm (optional)
+        try:
+            conn.execute("ALTER TABLE pferde ADD COLUMN stockmass_cm REAL")
+        except Exception:
+            pass
+        # Migration: futtermittel — Preis pro kg (für Rationskostenberechnung)
+        try:
+            conn.execute("ALTER TABLE futtermittel ADD COLUMN preis_pro_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: supplement_katalog — Preis pro kg
+        try:
+            conn.execute("ALTER TABLE supplement_katalog ADD COLUMN preis_pro_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: gedämpftes Heu in heu_qualitaet (falls insert_gedaempftes_heu.py noch nicht gelaufen)
+        _migrate_gedaempftes_heu(conn)
+        # Migration: AGROBS Wiesencobs/Wiesenflakes Spurenelemente + Aminosäuren (03/2026)
+        # Quelle: Excel-DB Pferdefutter_Naehrwertdatenbank_VERIFIZIERT.xlsx
+        for (name, hersteller, ku, zn, mn, se, ly, me) in [
+            ("PRE ALPIN Wiesencobs®",  "Agrobs", 6.70, 29.55, 151.70, 0.18, 4.89, 1.82),
+            ("PRE ALPIN Wiesenflakes®","Agrobs", 9.77, 37.50, 115.91, 0.14, None, None),
+        ]:
+            conn.execute("""
+                UPDATE futtermittel SET
+                    kupfer_mg   = COALESCE(kupfer_mg,  ?),
+                    zink_mg     = COALESCE(zink_mg,    ?),
+                    mangan_mg   = COALESCE(mangan_mg,  ?),
+                    selen_mg    = COALESCE(selen_mg,   ?),
+                    lysin_g     = COALESCE(lysin_g,    ?),
+                    methionin_g = COALESCE(methionin_g,?)
+                WHERE name=? AND hersteller=?
+            """, (ku, zn, mn, se, ly, me, name, hersteller))
+
         # Testdatensätze bereinigen
         conn.execute("DELETE FROM futtermittel WHERE name LIKE '__TEST%'")
         _seed_stammdaten(conn)
@@ -350,6 +394,25 @@ def _create_tables(conn: sqlite3.Connection):
         sort_order          INTEGER DEFAULT 0
     );
     """)
+
+
+def _migrate_gedaempftes_heu(conn: sqlite3.Connection):
+    """Stellt sicher, dass gedämpftes Heu in heu_qualitaet vorhanden ist."""
+    bezeichnung = "Mäßig – 2. Schnitt, gedämpft (COPD)"
+    existing = conn.execute(
+        "SELECT id FROM heu_qualitaet WHERE bezeichnung=?", (bezeichnung,)
+    ).fetchone()
+    if not existing:
+        conn.execute(
+            """INSERT INTO heu_qualitaet
+               (bezeichnung, energie_min, energie_max, rp_min_pct, rp_max_pct,
+                zucker_staerke_max_pct, beschreibung)
+               VALUES (?,?,?,?,?,?,?)""",
+            (bezeichnung, 8.0, 8.5, 10.0, 13.0, 10.1,
+             "2. Schnitt, mäßige Qualität, 30 Min. gedämpft (Dampferzeuger von unten). "
+             "Staub und Schimmelsporen >99% reduziert. Mineralstoffe erhalten. "
+             "Menge trocken (vor dem Dämpfen) eingeben.")
+        )
 
 
 def _seed_stammdaten(conn: sqlite3.Connection):
@@ -744,6 +807,196 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
             conn.execute(INSERT_SQL, eintrag)
 
     # ==================================================================
+    # ST. HIPPOLYT / WES – Verifizierte Nährstoffe (März 2026)
+    #   Quelle: louven-shop.de, futterkonzept.de, equiva.com, herrnmuehle-shop.com
+    #   Alle Werte je kg TS (OS-Angaben ÷ 0,88 für Futter / ÷ 0,95 für Mineralfutter)
+    # ==================================================================
+    hippolyt_neu = [
+
+        # ---- WES All in One -------------------------------------------
+        # OS: ME 9,2 | RP 20 | Fett 9,4 | RF 13,5 | Stk 3,0 | Zuk 4,5
+        #     Ca 4 | P 6,5 | Mg 8 | Na 6 | Fe 140 | Cu 150 | Zn 1800 | Mn 1100
+        #     VitA 20000 | VitD 1000 | VitE 4000 | B1 150 | Biotin 20000
+        # Getreide-/melassefrei; Muskelaufbau inkl. Mineralien; ~200 g/100 kg KGW
+        ("WES All in One", "St. Hippolyt", "Ergaenzungsfutter", "Ergänzungsmüsli", 12.0,
+         10.45, 22.73, 20.45,  9.09,
+         10.68, 15.34,  3.41,  5.11,  8.52,
+          4.55,  7.39,  9.09,  6.82, None,
+          159.0, 170.0, 2045.0, 1250.0, None, None,
+         22727.0, 1136.0, 4545.0, 170.0, 22727.0,
+         "Herstellerangabe louven-shop.de / futterkonzept.de 03/2026"),
+
+        # ---- WES Bodyguard -------------------------------------------
+        # OS: ME 10 | RP 37 | Fett 9,7 | RF 4,3 | Stk 0,5 | Zuk 1,1
+        #     Ca 3 | P 12 | Mg 20 | Na 10 | Fe 630
+        #     VitA 78000 | VitD 5800 | VitE 16000 | B1 800 | Biotin 50000
+        # ACHTUNG: nicht mit WES Sensitive Bodyguard verwechseln (anderes Produkt!)
+        # Protein 42 %! Nur in kleinen Mengen füttern (50–100 g/Tag)
+        ("WES Bodyguard", "St. Hippolyt", "Ergaenzungsfutter", "Mineralergänzung", 12.0,
+         11.36, 42.05, 65.91, 22.73,
+         11.02,  4.89,  0.57,  1.25,  1.82,
+          3.41, 13.64, 22.73, 11.36, None,
+          716.0, None, None, None, None, None,
+         88636.0, 6591.0, 18182.0, 909.0, 56818.0,
+         "Herstellerangabe louven-shop.de 03/2026"),
+
+        # ---- Gemüse-Kräuter-Mineralien --------------------------------
+        # OS: RP 4,5 | Fett 6 | RF 5,6 | Stk 4,3 | Zuk 2,2
+        #     Ca 160 | P 26 | Mg 23 | Na 39
+        #     VitA 260000 | VitD 29000 | VitE 5300 | B1 255 | Biotin 4700
+        # Mineralfutter Zucht/Aufzucht; hoher Ca-Gehalt (Seealgenkalk);
+        # 50–80 g/Tag Großpferd
+        ("Gemüse-Kräuter-Mineralien", "St. Hippolyt", "Mineralfutter", "Mineral", 5.0,
+         None, 4.74, None, None,
+          6.32,  5.89,  4.53,  2.32,  6.84,
+         168.42, 27.37, 24.21, 41.05, None,
+         None, None, None, None, None, None,
+         273684.0, 30526.0, 5579.0, 268.0, 4947.0,
+         "Herstellerangabe equiva.com / pferdhundkatz.com 03/2026"),
+
+        # ---- WES Basic Crunch Pellet ----------------------------------
+        # OS: ME 8 | RP 20 | Fett 8,5 | RF 21,8 | Stk 4,7 | Zuk 3,8
+        #     Ca 4 | P 4,5 | Mg 3 | Na 2,4 | Lysin 5 | Meth 2
+        # Getreide-/melassefreies Protein-Pellet; 200 g/100 kg KGW/Tag
+        ("WES Basic Crunch Pellet", "St. Hippolyt", "Ergaenzungsfutter", "Pellet", 12.0,
+          9.09, 22.73,  5.68,  2.27,
+          9.66, 24.77,  5.34,  4.32,  9.66,
+          4.55,  5.11,  3.41,  2.73, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe futterkonzept.de / herrnmuehle-shop.com 03/2026"),
+
+        # ---- WES Gastro Beet -----------------------------------------
+        # OS: ME 10 | RP 11 | Fett 10 | RF 16 | Stk 4 | Zuk 5
+        #     Ca 6 | P 2 | Mg 2 | Na 5 | Lysin 6 | Meth 2
+        # Rüben-/Lein-basiert; Magen-Darm-Auffütterung; 200–400 g/Tag
+        ("WES Gastro Beet", "St. Hippolyt", "Ergaenzungsfutter", "Mash", 12.0,
+         11.36, 12.50,  6.82,  2.27,
+         11.36, 18.18,  4.55,  5.68, 10.23,
+          6.82,  2.27,  2.27,  5.68, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe herrnmuehle-shop.com 03/2026"),
+
+        # ---- Sorbinum Mineral ----------------------------------------
+        # OS: RP 6,4 | Fett 5,5 | RF 2,5 | Ca 150 | P 30 | Mg 25 | Na 43
+        #     VitA 100000
+        # Klassisches Mineralfutter mit Seealgenkalk + Sorbinsäure;
+        # 40–100 g/Tag Großpferd
+        ("Sorbinum Mineral", "St. Hippolyt", "Mineralfutter", "Mineral", 5.0,
+         None,  6.74, None, None,
+          5.79,  2.63, None, None, None,
+         157.9, 31.6,  26.3, 45.3, None,
+         None, None, None, None, None, None,
+         105263.0, None, None, None, None,
+         "Herstellerangabe equusvitalis.de 03/2026"),
+    ]
+
+    for eintrag in hippolyt_neu:
+        if not _exists(eintrag[0], eintrag[1]):
+            conn.execute(INSERT_SQL, eintrag)
+
+    # ==================================================================
+    # STARHORSE – Verifizierte Nährstoffe (März 2026)
+    #   Quelle: starhorse.at / alphahorse.at / shop.starhorse.at
+    #   Alle Werte je kg TS (OS ÷ 0,88 für Futter / ÷ 0,95 für Mineralfutter)
+    # ==================================================================
+    starhorse = [
+
+        # ---- Golden Natur Müsli (getreidefrei) -----------------------
+        # OS: ME 7,9 | RP 17,4 | Fett 9,3 | RF 14,5 | Stk 2,24 | Zuk 6,21
+        #     Ca 9 | P 4 | Mg 4 | Na 1 | K 14 | Se 0,4 | J 1
+        # Getreide-/melassefrei; KEIN Vitaminzusatz (nur Bentonit+Kieselgur);
+        # bis 2 kg/Tag; NSC 9,6 % – auch für EMS geeignet
+        ("Golden Natur Müsli", "Starhorse", "Kraftfutter", "Müsli", 12.0,
+          8.98, 19.77, None, None,
+         10.57, 16.48,  2.55,  7.06,  9.61,
+         10.23,  4.55,  4.55,  1.14, 15.91,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Golden Nature's Matrix ----------------------------------
+        # OS: Grundnährstoffe k.A. | Fe 42 | Cu 12 | Zn 81 | Mn 44
+        #     Se 0,4 | J 1 | VitA 12500 | VitD 1250 | VitE 75
+        #     B1 1 | Biotin 750 (µg)
+        # Getreidehaltig (melassefrei); Sport/Freizeit;
+        # 0,4–0,9 kg/100 kg KGW/Tag
+        ("Golden Nature's Matrix", "Starhorse", "Kraftfutter", "Müsli", 12.0,
+         None, None, None, None,
+         None, None, None, None, None,
+         None, None, None, None, None,
+          47.7,  13.6,  92.0,  50.0,  0.45,  1.14,
+         14205.0, 1420.0, 85.0, 1.14, 852.0,
+         "Herstellerangabe starhorse.at / alphahorse.at 03/2026"),
+
+        # ---- Mineralstoff Organic ------------------------------------
+        # OS: RP 10 | Fett 4,7 | RF 7,3 | Ca 89 | P 36 | Na 10
+        #     Fe 2000 | Cu 1200 | Zn 6000 | Mn 7000 | Se 9 | J 6
+        #     VitE 5000 | B1 300 | Biotin 10000 | Lysin 5 | Meth 70
+        # Organische Chelat-Spurenelemente; zuckerfrei; 30–50 g/Tag Großpferd
+        ("Mineralstoff Organic", "Starhorse", "Mineralfutter", "Mineral", 5.0,
+         None, 10.53, 5.26, 73.68,
+          4.95,  7.68, None, None, None,
+         93.68, 37.89, None, 10.53, None,
+         2105.0, 1263.0, 6316.0, 7368.0,  9.47,  6.32,
+         None, None, 5263.0, 316.0, 10526.0,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Mineralstoff Classic ------------------------------------
+        # OS: Ca 90 | P 10 | Mg 10 | Na 40
+        #     Fe 2300 | Cu 1100 | Zn 5650 | Mn 5200 | Se 20
+        # Konventionelles Mineralfutter; ~50 g/Tag Großpferd
+        ("Mineralstoff Classic", "Starhorse", "Mineralfutter", "Mineral", 5.0,
+         None, None, None, None,
+         None, None, None, None, None,
+         94.74, 10.53, 10.53, 42.11, None,
+         2421.0, 1158.0, 5947.0, 5474.0, 21.05, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Magen Stabil --------------------------------------------
+        # OS: RP 10,8 | Fett 9 | RF 5,2 | Ca 40 | P 3 | Mg 17 | Na 41
+        # Algenkalk + Lein + Flohsamenschalen; 40 g/Tag Großpferd
+        # Ca extrem hoch (Algenkalk!) – nicht mit anderer Ca-Quelle kombinieren
+        ("Magen Stabil", "Starhorse", "Ergaenzungsfutter", "Ergänzungsfutter", 12.0,
+         None, 12.27, None, None,
+         10.23,  5.91, None, None, None,
+         45.45,  3.41, 19.32, 46.59, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Vitalmix ------------------------------------------------
+        # OS: RP 10,64 | Fett 7,28 | RF 2,86 | Ca 11,2 | P 8,1 | Na 8
+        # Allround-Vitalstoff mit Aminosäuren, Enzymen, Kräutern;
+        # ~50 g/Tag
+        ("Vitalmix", "Starhorse", "Ergaenzungsfutter", "Ergänzungsfutter", 12.0,
+         None, 12.09, None, None,
+          8.27,  3.25, None, None, None,
+         12.73,  9.20, None,  9.09, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe shop.starhorse.at 03/2026"),
+
+        # ---- Immunium³ -----------------------------------------------
+        # OS: RP 9,4 | Fett 3,7 | RF 13,4 | Na 1,5
+        # Dolomit + Traubenkernmehl + Braunhirse; ~50 g/Tag;
+        # Immunsystem + Antioxidantien
+        ("Immunium³", "Starhorse", "Ergaenzungsfutter", "Ergänzungsfutter", 12.0,
+         None, 10.68, None, None,
+          4.20, 15.23, None, None, None,
+         None, None, None,  1.70, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+    ]
+
+    for eintrag in starhorse:
+        if not _exists(eintrag[0], eintrag[1]):
+            conn.execute(INSERT_SQL, eintrag)
+
+    # ==================================================================
     # ROHSTOFFE (Öle / Fette)
     # ==================================================================
     oele = [
@@ -1101,7 +1354,7 @@ def speichere_supplement(daten: dict) -> int:
                 UPDATE supplement_katalog
                    SET name=?, typ=?, naehr_feld=?, einheit=?,
                        konzentration_je_kg=?, max_tagesdosis_einheit=?,
-                       bevorzugt=?, hinweis=?, quelle=?
+                       bevorzugt=?, hinweis=?, quelle=?, preis_pro_kg=?
                  WHERE id=?
                 """,
                 (
@@ -1109,6 +1362,7 @@ def speichere_supplement(daten: dict) -> int:
                     daten["konzentration_je_kg"], daten.get("max_tagesdosis_einheit"),
                     daten.get("bevorzugt", 0), daten.get("hinweis"),
                     daten.get("quelle", "Eigene Eingabe"),
+                    daten.get("preis_pro_kg") or 0.0,
                     daten["id"],
                 ),
             )
@@ -1118,14 +1372,15 @@ def speichere_supplement(daten: dict) -> int:
                 """
                 INSERT INTO supplement_katalog
                        (name, typ, naehr_feld, einheit, konzentration_je_kg,
-                        max_tagesdosis_einheit, bevorzugt, hinweis, quelle)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                        max_tagesdosis_einheit, bevorzugt, hinweis, quelle, preis_pro_kg)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     daten["name"], daten["typ"], daten["naehr_feld"], daten["einheit"],
                     daten["konzentration_je_kg"], daten.get("max_tagesdosis_einheit"),
                     daten.get("bevorzugt", 0), daten.get("hinweis"),
                     daten.get("quelle", "Eigene Eingabe"),
+                    daten.get("preis_pro_kg") or 0.0,
                 ),
             )
             return cur.lastrowid
@@ -1258,26 +1513,29 @@ def speichere_ist_schema(pferd_id: int,
                          heu_menge_kg: float,
                          positionen: list,
                          heu_mahlzeiten: int = 2,
-                         heu_verlust_pct: float = 0.0) -> int:
+                         heu_verlust_pct: float = 0.0,
+                         saison: str = 'Ganzjahr',
+                         heu_preis_kg: float = 0.0) -> int:
     """
-    Speichert die aktuelle Ration als 'Ist-Schema' für das Pferd (ersetzt evtl. vorhandenes).
+    Speichert das Ist-Schema für ein Pferd und eine Saison (Ganzjahr/Sommer/Winter).
     positionen: list of (futtermittel_id: int, menge_kg: float)
     Returns: neue ration_id
     """
     with get_connection() as conn:
-        # Altes Ist-Schema dieses Pferds entfernen
+        # Altes Ist-Schema dieser Saison entfernen
         conn.execute(
-            "DELETE FROM rationen WHERE pferd_id=? AND bezeichnung='Ist-Schema'",
-            (pferd_id,))
+            "DELETE FROM rationen WHERE pferd_id=? AND bezeichnung='Ist-Schema' AND saison=?",
+            (pferd_id, saison))
         # Neues Schema anlegen
         cursor = conn.execute(
             """
             INSERT INTO rationen (pferd_id, bezeichnung, heu_qualitaet_id, heu_menge_kg,
-                                  heu_mahlzeiten, heu_verlust_pct,
+                                  heu_mahlzeiten, heu_verlust_pct, saison, heu_preis_kg,
                                   erstellt_am, geaendert_am)
-            VALUES (?, 'Ist-Schema', ?, ?, ?, ?, datetime('now'), datetime('now'))
+            VALUES (?, 'Ist-Schema', ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
             """,
-            (pferd_id, heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten, heu_verlust_pct))
+            (pferd_id, heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten, heu_verlust_pct,
+             saison, heu_preis_kg))
         ration_id = cursor.lastrowid
         for sort_i, (fm_id, menge) in enumerate(positionen):
             conn.execute(
@@ -1287,20 +1545,32 @@ def speichere_ist_schema(pferd_id: int,
         return ration_id
 
 
-def lade_ist_schema(pferd_id: int) -> dict | None:
+def lade_ist_schema(pferd_id: int, saison: str = 'Ganzjahr') -> dict | None:
     """
-    Lädt das gespeicherte Ist-Schema für ein Pferd.
-    Returns dict mit keys 'ration', 'positionen' (list of fm-dicts + menge_kg),
-    'heu' (heu_qualitaet-dict oder None)  –  oder None wenn kein Schema vorhanden.
+    Lädt das gespeicherte Ist-Schema für ein Pferd und eine Saison.
+    Fällt auf 'Ganzjahr' zurück wenn für die gewünschte Saison kein Schema vorhanden ist.
+    Returns dict mit keys 'ration', 'positionen', 'heu'  –  oder None.
     """
     with get_connection() as conn:
+        # Exakt gesuchte Saison versuchen
         ration = conn.execute(
             """
             SELECT r.* FROM rationen r
             WHERE r.pferd_id=? AND r.bezeichnung='Ist-Schema' AND r.aktiv=1
+              AND (r.saison=? OR r.saison IS NULL)
             ORDER BY r.geaendert_am DESC LIMIT 1
             """,
-            (pferd_id,)).fetchone()
+            (pferd_id, saison)).fetchone()
+        # Fallback auf Ganzjahr wenn Saison nicht gefunden
+        if not ration and saison != 'Ganzjahr':
+            ration = conn.execute(
+                """
+                SELECT r.* FROM rationen r
+                WHERE r.pferd_id=? AND r.bezeichnung='Ist-Schema' AND r.aktiv=1
+                  AND (r.saison='Ganzjahr' OR r.saison IS NULL)
+                ORDER BY r.geaendert_am DESC LIMIT 1
+                """,
+                (pferd_id,)).fetchone()
         if not ration:
             return None
         ration_dict = dict(ration)

@@ -125,6 +125,17 @@ class PferdDialog(QDialog):
         self.gewicht_spin.setValue(self.pferd.get("gewicht_kg", 500))
         form.addRow("Gewicht:", self.gewicht_spin)
 
+        self.stockmass_spin = QDoubleSpinBox()
+        self.stockmass_spin.setRange(0, 230)
+        self.stockmass_spin.setSuffix(" cm")
+        self.stockmass_spin.setDecimals(1)
+        self.stockmass_spin.setSpecialValueText("– nicht bekannt –")
+        self.stockmass_spin.setValue(self.pferd.get("stockmass_cm") or 0.0)
+        self.stockmass_spin.setToolTip(
+            "Stockmaß (Widerristhöhe) in cm – optional.\n"
+            "Wird für die rassetypische Gewichtsbewertung verwendet.")
+        form.addRow("Stockmaß (optional):", self.stockmass_spin)
+
         self.alter_spin = QDoubleSpinBox()
         self.alter_spin.setRange(0, 40)
         self.alter_spin.setSuffix(" Jahre")
@@ -249,6 +260,7 @@ class PferdDialog(QDialog):
             "kunde_id":             self.kunde_id,
             "name":                 self.name_edit.text().strip(),
             "gewicht_kg":           self.gewicht_spin.value(),
+            "stockmass_cm":         self.stockmass_spin.value() or None,
             "alter_jahre":          self.alter_spin.value(),
             "rasse_typ":            self.rasse_combo.currentText(),
             "nutzung":              self.nutzung_combo.currentData(),

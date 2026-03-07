@@ -377,6 +377,23 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName("Gurktaler Rationsrechner")
     app.setStyle("Fusion")
+
+    # Helle Palette erzwingen – verhindert dass Windows-Dunkelmodus
+    # die UI-Farben überschreibt (Qt 6.10+, Fusion-Style ignoriert OS-Theme nicht mehr vollständig)
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window,           QColor("#F5F5F0"))
+    palette.setColor(QPalette.ColorRole.WindowText,       QColor("#1A1A1A"))
+    palette.setColor(QPalette.ColorRole.Base,             QColor("#FFFFFF"))
+    palette.setColor(QPalette.ColorRole.AlternateBase,    QColor("#F0F0EA"))
+    palette.setColor(QPalette.ColorRole.Text,             QColor("#1A1A1A"))
+    palette.setColor(QPalette.ColorRole.ButtonText,       QColor("#1A1A1A"))
+    palette.setColor(QPalette.ColorRole.Button,           QColor("#E8E8E8"))
+    palette.setColor(QPalette.ColorRole.Highlight,        QColor("#4A90D9"))
+    palette.setColor(QPalette.ColorRole.HighlightedText,  QColor("#FFFFFF"))
+    palette.setColor(QPalette.ColorRole.ToolTipBase,      QColor("#FFFBE6"))
+    palette.setColor(QPalette.ColorRole.ToolTipText,      QColor("#1A1A1A"))
+    app.setPalette(palette)
+
     app.setStyleSheet(STYLE)
 
     # Schriftart

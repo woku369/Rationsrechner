@@ -325,7 +325,7 @@ Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
 
 ---
 
-### 4.3 Futtermittel-Datenbank-Update (Online-Feed)
+### 4.4 Futtermittel-Datenbank-Update (Online-Feed)
 
 - [ ] JSON-Endpunkt (GitHub Releases oder eigener Server) mit geprüften Stammdaten
 - [ ] Beim Start prüfen ob neuere Futtermittel-Stammdaten verfügbar → optionaler Download
@@ -333,14 +333,14 @@ Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
 
 ---
 
-### 4.4 Mehrsprachigkeit
+### 4.5 Mehrsprachigkeit
 
 - [ ] Qt Linguist / `.ts`-Dateien für DE / EN
 - [ ] Sprachauswahl in den Einstellungen
 
 ---
 
-### 4.5 Cloud-Sync / Backup
+### 4.6 Cloud-Sync / Backup
 
 - [ ] Konfigurierbarer Backup-Pfad (OneDrive, NAS, USB)
 - [ ] Automatisches tägliches Backup beim Programmstart

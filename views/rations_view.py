@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QSpinBox,
     QGroupBox, QSplitter, QScrollArea, QFrame, QHeaderView,
-    QFileDialog, QMessageBox, QSizePolicy
+    QFileDialog, QMessageBox, QSizePolicy, QButtonGroup, QRadioButton
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QColor, QBrush
@@ -29,6 +29,106 @@ FARBE_LIMIT   = QColor("#FF6B6B")   # Dunkelrot: Limit überschritten
 FARBE_HEADER  = QColor("#2E4057")
 
 
+# ---------------------------------------------------------------------------
+# Stockmaß-Referenzwerte: Körperindex (KI) = kg / Stockmaß_m²
+# ---------------------------------------------------------------------------
+# Reihenfolge: spezifischere Namen zuerst (werden bei Suche priorisiert)
+_STOCKMASS_REFERENZ = [
+    # name_teil (lowercase), (ki_min, ki_max)
+    # ── Kaltblut ──
+    ("süddeutsches kaltblut", (225, 295)),
+    ("schwarzwälder",         (225, 285)),
+    ("clydesdale",            (220, 295)),
+    ("percheron",             (230, 300)),
+    ("schleswig",             (215, 285)),
+    ("belgier",               (240, 310)),
+    ("noriker",               (225, 295)),
+    ("shire",                 (220, 290)),
+    ("kaltblut",              (230, 310)),
+    # ── Haflinger / Tinker ──
+    ("haflinger",             (200, 265)),
+    ("gypsy cob",             (210, 278)),
+    ("irish cob",             (210, 278)),
+    ("tinker",                (210, 280)),
+    # ── Pony / Kleinpferd ──
+    ("shetland",              (225, 315)),
+    ("deutsches reitpony",    (185, 245)),
+    ("new forest",            (183, 237)),
+    ("connemara",             (185, 240)),
+    ("fjordpferd",            (195, 255)),
+    ("isländer",              (200, 265)),
+    ("exmoor",                (210, 278)),
+    ("dülmener",              (175, 222)),
+    ("lewitzer",              (185, 240)),
+    ("paso fino",             (188, 248)),
+    ("welsh",                 (175, 232)),
+    ("pony",                  (195, 265)),
+    # ── Quarter Horse / Paint / Morgan ──
+    ("quarter horse",         (215, 285)),
+    ("paint horse",           (210, 280)),
+    ("rocky mountain",        (188, 248)),
+    ("appaloosa",             (195, 262)),
+    ("morgan",                (200, 265)),
+    # ── Vollblut / Araber ──
+    ("thoroughbred",          (155, 215)),
+    ("vollblut",              (155, 215)),
+    ("shagya",                (163, 222)),
+    ("anglo-araber",          (165, 225)),
+    ("araber",                (160, 222)),
+    # ── Friese / Barock ──
+    ("lusitano",              (185, 250)),
+    ("andalusier",            (185, 250)),
+    ("freiberger",            (200, 265)),
+    ("friese",                (190, 252)),
+    # ── Warmblut ──
+    ("österreichisches",      (175, 238)),
+    ("selle français",        (170, 230)),
+    ("schwedisches warmblut", (170, 230)),
+    ("bayerisches warmblut",  (175, 235)),
+    ("trakehner",             (170, 225)),
+    ("oldenburger",           (180, 248)),
+    ("holsteiner",            (180, 242)),
+    ("hannoveraner",          (175, 238)),
+    ("westfale",              (175, 238)),
+    ("kwpn",                  (175, 238)),
+    ("warmblut",              (170, 238)),   # catch-all Warmblut zuletzt
+]
+
+
+def _bewerte_stockmass(rasse: str, gewicht_kg: float, stockmass_cm: float
+                       ) -> tuple[str, str]:
+    """
+    Gibt (Bewertungstext, Hintergrundfarbe-HEX) zurück.
+    Körperindex KI = Gewicht(kg) / Stockmaß(m)²
+    Leerer String → kein Stockmaß vorhanden.
+    """
+    if not stockmass_cm or stockmass_cm < 50:
+        return "", ""
+    ki = gewicht_kg / (stockmass_cm / 100.0) ** 2
+    rasse_l = rasse.lower()
+    ki_min, ki_max = 170, 238   # Default: Warmblut
+    for schluessel, (lo, hi) in _STOCKMASS_REFERENZ:
+        if schluessel in rasse_l:
+            ki_min, ki_max = lo, hi
+            break
+    if ki < ki_min * 0.88:
+        farbe, icon = "#F8D7DA", "⚠️"
+        text = f"{icon} Stark untergewichtig für Rasse (KI {ki:.0f} · Referenz {ki_min}–{ki_max})"
+    elif ki < ki_min:
+        farbe, icon = "#FFF3CD", "⚠"
+        text = f"{icon} Leicht untergewichtig (KI {ki:.0f} · Referenz {ki_min}–{ki_max})"
+    elif ki <= ki_max:
+        farbe, icon = "#D4EDDA", "✓"
+        text = f"{icon} Rassetypisches Normalgewicht (KI {ki:.0f} · Referenz {ki_min}–{ki_max})"
+    elif ki <= ki_max * 1.15:
+        farbe, icon = "#FFF3CD", "⚠"
+        text = f"{icon} Leicht übergewichtig, Adipositas möglich (KI {ki:.0f} · Referenz {ki_min}–{ki_max})"
+    else:
+        farbe, icon = "#F8D7DA", "⚠️"
+        text = f"{icon} Deutlich übergewichtig / Adipositas (KI {ki:.0f} · Referenz {ki_min}–{ki_max})"
+    return text, farbe
+
+
 class RationsView(QWidget):
     def __init__(self):
         super().__init__()
@@ -37,6 +137,7 @@ class RationsView(QWidget):
         self._heu_qualitaeten = []
         self._rations_positionen = []   # list of (db_row, menge_kg)
         self._aktuelles_pferd = None
+        self._aktueller_saison = 'Ganzjahr'
         self._setup_ui()
 
     def _setup_ui(self):
@@ -79,6 +180,13 @@ class RationsView(QWidget):
         top_lo.addWidget(opt_btn)
         layout.addLayout(top_lo)
 
+        # ── Stockmaß-Bewertung (erscheint wenn Stockmaß hinterlegt) ──
+        self.stockmass_label = QLabel("")
+        self.stockmass_label.setWordWrap(True)
+        self.stockmass_label.setContentsMargins(8, 4, 8, 4)
+        self.stockmass_label.setVisible(False)
+        layout.addWidget(self.stockmass_label)
+
         # ── Haupt-Splitter ──
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -88,9 +196,9 @@ class RationsView(QWidget):
         rechte_seite = self._baue_vergleich_panel()
         splitter.addWidget(rechte_seite)
 
-        splitter.setSizes([480, 720])
+        splitter.setSizes([420, 820])
         splitter.setStretchFactor(0, 1)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(1, 3)
         layout.addWidget(splitter, stretch=1)
 
     def _baue_rations_panel(self) -> QWidget:
@@ -136,6 +244,17 @@ class RationsView(QWidget):
         self.heu_verlust_spin.valueChanged.connect(self._aktualisiere_heu_hinweis)
         self.heu_verlust_spin.valueChanged.connect(self._berechne)
         heu_lo.addWidget(self.heu_verlust_spin)
+
+        heu_lo.addWidget(QLabel("Preis:"))
+        self.heu_preis_spin = QDoubleSpinBox()
+        self.heu_preis_spin.setRange(0, 5.0)
+        self.heu_preis_spin.setDecimals(3)
+        self.heu_preis_spin.setSuffix(" €/kg")
+        self.heu_preis_spin.setSingleStep(0.01)
+        self.heu_preis_spin.setSpecialValueText("– kein Preis –")
+        self.heu_preis_spin.setToolTip("Heu-Preis pro kg (optional, für Rationskostenberechnung)")
+        self.heu_preis_spin.valueChanged.connect(self._berechne)
+        heu_lo.addWidget(self.heu_preis_spin)
 
         self.heu_hinweis_label = QLabel("")
         self.heu_hinweis_label.setStyleSheet("color: #6C757D; font-size: 11px;")
@@ -192,6 +311,24 @@ class RationsView(QWidget):
         akt_btn_lo.addWidget(entf_btn)
         layout.addLayout(akt_btn_lo)
 
+        # ---- Saison-Auswahl ------------------------------------------
+        saison_lo = QHBoxLayout()
+        saison_lo.setSpacing(4)
+        saison_lo.addWidget(QLabel("Saison:"))
+        self._saison_gruppe = QButtonGroup(self)
+        for label, wert in [("\U0001f33f Ganzjahr", "Ganzjahr"),
+                            ("\u2600\ufe0f Sommer",  "Sommer"),
+                            ("\u2744\ufe0f Winter",  "Winter")]:
+            rb = QRadioButton(label)
+            rb.setProperty("saison_wert", wert)
+            if wert == 'Ganzjahr':
+                rb.setChecked(True)
+            self._saison_gruppe.addButton(rb)
+            saison_lo.addWidget(rb)
+        saison_lo.addStretch()
+        self._saison_gruppe.buttonClicked.connect(self._saison_gewechselt)
+        layout.addLayout(saison_lo)
+
         # ---- Ist-Schema-Leiste ----------------------------------------
         schema_lo = QHBoxLayout()
         self.schema_info_label = QLabel("Kein Ist-Schema gespeichert")
@@ -206,8 +343,8 @@ class RationsView(QWidget):
 
         speichern_btn = QPushButton("\U0001f4be Ist-Schema speichern")
         speichern_btn.setToolTip(
-            "Speichert die aktuelle Ration als Ist-Schema f\u00fcr dieses Pferd.\n"
-            "Wird beim n\u00e4chsten \u00d6ffnen automatisch geladen.")
+            "Speichert die aktuelle Ration als Ist-Schema für dieses Pferd (je Saison getrennt).\n"
+            "Wird beim nächsten Öffnen automatisch geladen.")
         speichern_btn.clicked.connect(self._schema_speichern)
         schema_lo.addWidget(speichern_btn)
         layout.addLayout(schema_lo)
@@ -217,6 +354,15 @@ class RationsView(QWidget):
         self.summen_label.setObjectName("info_label")
         self.summen_label.setWordWrap(True)
         layout.addWidget(self.summen_label)
+
+        # Monatskosten
+        self.kosten_label = QLabel("")
+        self.kosten_label.setWordWrap(True)
+        self.kosten_label.setStyleSheet(
+            "background:#EBF5FB; color:#1A5276; padding:5px 8px; "
+            "border-radius:4px; font-size:11px;")
+        self.kosten_label.setVisible(False)
+        layout.addWidget(self.kosten_label)
 
         return widget
 
@@ -235,9 +381,11 @@ class RationsView(QWidget):
             ["Parameter", "Einheit", "Bedarf", "Ist", "Differenz", "Diff %"])
         self.vergleich_tabelle.horizontalHeader().setSectionResizeMode(
             0, QHeaderView.ResizeMode.Stretch)
-        for col in [1, 2, 3, 4]:
-            self.vergleich_tabelle.setColumnWidth(col, 90)
-        self.vergleich_tabelle.setColumnWidth(5, 75)
+        self.vergleich_tabelle.setColumnWidth(1, 68)   # Einheit
+        self.vergleich_tabelle.setColumnWidth(2, 72)   # Bedarf
+        self.vergleich_tabelle.setColumnWidth(3, 72)   # Ist
+        self.vergleich_tabelle.setColumnWidth(4, 80)   # Differenz
+        self.vergleich_tabelle.setColumnWidth(5, 62)   # Diff %
         self.vergleich_tabelle.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers)
         self.vergleich_tabelle.setSizePolicy(
@@ -308,6 +456,20 @@ class RationsView(QWidget):
             info = (f"GfE-Bedarf berechnet | {p['rasse_typ']} | "
                     f"{', '.join(diag) if diag else 'Keine Diagnosen'}")
             self.bedarf_info.setText(info)
+            # Stockmaß-Bewertung
+            sm = p.get("stockmass_cm") or 0
+            bewertung, farbe = _bewerte_stockmass(
+                p.get("rasse_typ", ""), p["gewicht_kg"], sm)
+            if bewertung:
+                self.stockmass_label.setText(
+                    f"📏 Stockmaß {sm:.1f} cm | {bewertung}  "
+                    f"<span style='color:#666;font-size:10px;'>"
+                    f"(KI = Gewicht/Stockmaß² – rassetypischer Referenzbereich)</span>")
+                self.stockmass_label.setStyleSheet(
+                    f"background:{farbe}; padding:4px 8px; border-radius:4px; font-size:11px;")
+                self.stockmass_label.setVisible(True)
+            else:
+                self.stockmass_label.setVisible(False)
             self._lade_schema_fuer_pferd(pid)
             self._berechne()
 
@@ -315,10 +477,20 @@ class RationsView(QWidget):
     # Ist-Schema: speichern / leeren / laden
     # ----------------------------------------------------------------
 
+    def _saison_gewechselt(self, button):
+        """Wird aufgerufen wenn ein anderer Saison-Radiobutton geklickt wird."""
+        neue_saison = button.property("saison_wert")
+        if neue_saison == self._aktueller_saison:
+            return
+        self._aktueller_saison = neue_saison
+        if self._aktuelles_pferd:
+            self._lade_schema_fuer_pferd(self._aktuelles_pferd["id"])
+            self._berechne()
+
     def _schema_speichern(self):
-        """Speichert die aktuelle Ration dauerhaft als Ist-Schema."""
+        """Speichert die aktuelle Ration dauerhaft als Ist-Schema (je Saison getrennt)."""
         if not self._aktuelles_pferd:
-            QMessageBox.information(self, "Hinweis", "Bitte zuerst ein Pferd ausw\u00e4hlen.")
+            QMessageBox.information(self, "Hinweis", "Bitte zuerst ein Pferd auswählen.")
             return
         heu_q    = self.heu_combo.currentData()
         heu_id   = heu_q["id"] if heu_q else None
@@ -327,13 +499,17 @@ class RationsView(QWidget):
         database.speichere_ist_schema(
             self._aktuelles_pferd["id"], heu_id, heu_menge, positionen,
             heu_mahlzeiten=self.heu_mahlzeiten_spin.value(),
-            heu_verlust_pct=self.heu_verlust_spin.value())
+            heu_verlust_pct=self.heu_verlust_spin.value(),
+            saison=self._aktueller_saison,
+            heu_preis_kg=self.heu_preis_spin.value())
         jetzt = datetime.now().strftime("%d.%m.%Y %H:%M")
-        self.schema_info_label.setText(f"\u2713 Ist-Schema gespeichert: {jetzt}")
+        saison_lbl = {'Sommer': '\u2600\ufe0f Sommer', 'Winter': '\u2744\ufe0f Winter'}.get(
+            self._aktueller_saison, '\U0001f33f Ganzjahr')
+        self.schema_info_label.setText(f"\u2713 Ist-Schema {saison_lbl} gespeichert: {jetzt}")
         QMessageBox.information(
             self, "Gespeichert",
-            f"Ist-Schema f\u00fcr \u201e{self._aktuelles_pferd['name']}\u201c gespeichert.\n"
-            "Es wird beim n\u00e4chsten \u00d6ffnen automatisch geladen.")
+            f"Ist-Schema ({saison_lbl}) für \u201e{self._aktuelles_pferd['name']}\u201c gespeichert.\n"
+            "Es wird beim nächsten Öffnen automatisch geladen.")
 
     def _ration_leeren(self):
         """Leert die Ration in der Ansicht; gespeichertes Schema bleibt in der DB."""
@@ -342,12 +518,13 @@ class RationsView(QWidget):
         self.heu_menge.setValue(8.0)
         self.heu_mahlzeiten_spin.setValue(2)
         self.heu_verlust_spin.setValue(0.0)
+        self.heu_preis_spin.setValue(0.0)
         self._aktualisiere_heu_hinweis()
         self._berechne()
 
     def _lade_schema_fuer_pferd(self, pferd_id: int):
-        """L\u00e4dt das gespeicherte Ist-Schema und bef\u00fcllt Heu + Positionen."""
-        schema = database.lade_ist_schema(pferd_id)
+        """Lädt das gespeicherte Ist-Schema für die aktuelle Saison und befüllt Heu + Positionen."""
+        schema = database.lade_ist_schema(pferd_id, saison=self._aktueller_saison)
         if not schema:
             self.schema_info_label.setText("Kein Ist-Schema gespeichert")
             self._rations_positionen.clear()
@@ -369,6 +546,9 @@ class RationsView(QWidget):
         self.heu_verlust_spin.blockSignals(True)
         self.heu_verlust_spin.setValue(ration.get("heu_verlust_pct") or 0.0)
         self.heu_verlust_spin.blockSignals(False)
+        self.heu_preis_spin.blockSignals(True)
+        self.heu_preis_spin.setValue(ration.get("heu_preis_kg") or 0.0)
+        self.heu_preis_spin.blockSignals(False)
         self._aktualisiere_heu_hinweis()
 
         # Heu-Qualit\u00e4t
@@ -395,7 +575,9 @@ class RationsView(QWidget):
             datum = dt.strftime("%d.%m.%Y %H:%M")
         except Exception:
             datum = datum_roh
-        self.schema_info_label.setText(f"\u2713 Ist-Schema vom {datum}")
+        saison_lbl = {'Sommer': '\u2600\ufe0f Sommer', 'Winter': '\u2744\ufe0f Winter'}.get(
+            ration.get('saison', 'Ganzjahr'), '\U0001f33f Ganzjahr')
+        self.schema_info_label.setText(f"\u2713 Ist-Schema {saison_lbl} vom {datum}")
 
     # ----------------------------------------------------------------
     # Positions-Management
@@ -512,6 +694,31 @@ class RationsView(QWidget):
             f"Gesamt FM: {gesamt_fm:.1f} kg/Tag | "
             f"TS: {ist.trockenmasse_kg:.2f} kg/Tag | "
             f"Energie: {ist.energie_mj:.1f} MJ/Tag")
+
+        # Kosten
+        kosten_tag = 0.0
+        kosten_details = []
+        heu_preis = self.heu_preis_spin.value()
+        if heu_preis > 0 and heu_menge > 0:
+            k = heu_menge * heu_preis
+            kosten_tag += k
+            kosten_details.append(f"Heu {k:.2f} €/Tag")
+        for fm_daten, menge_kg in self._rations_positionen:
+            preis = fm_daten.get("preis_pro_kg") or 0.0
+            if preis > 0:
+                k = menge_kg * preis
+                kosten_tag += k
+                kosten_details.append(f"{fm_daten['name']} {k:.2f} €/Tag")
+        if kosten_tag > 0:
+            detail_str = "  |  ".join(kosten_details)
+            self.kosten_label.setText(
+                f"💰 Rationskosten:  {kosten_tag:.2f} €/Tag  ·  "
+                f"~{kosten_tag * 30:.2f} €/Monat  ·  "
+                f"~{kosten_tag * 365:.0f} €/Jahr\n"
+                f"  {detail_str}")
+            self.kosten_label.setVisible(True)
+        else:
+            self.kosten_label.setVisible(False)
 
         # Vergleichstabelle aktualisieren
         self._befuelle_vergleich(bedarf, ist, diff)

@@ -70,12 +70,21 @@ class FuttermittelDialog(QDialog):
         self.wasser_spin.setValue(self.fm.get("wassergehalt_pct", 12.0) or 12.0)
         self.quelle_edit    = QLineEdit(self.fm.get("quelle", "") or "")
 
+        self.preis_spin     = QDoubleSpinBox()
+        self.preis_spin.setRange(0, 99.99)
+        self.preis_spin.setDecimals(3)
+        self.preis_spin.setSuffix(" €/kg")
+        self.preis_spin.setSpecialValueText("– kein Preis hinterlegt –")
+        self.preis_spin.setValue(self.fm.get("preis_pro_kg") or 0.0)
+        self.preis_spin.setToolTip("Einkaufspreis pro kg (FM). Wird für die Rationskostenberechnung verwendet.")
+
         t1.addRow("Name *:",        self.name_edit)
         t1.addRow("Hersteller:",    self.hersteller_edit)
         t1.addRow("Kategorie:",     self.kat_combo)
         t1.addRow("Typ:",           self.typ_edit)
         t1.addRow("Wassergehalt:",  self.wasser_spin)
         t1.addRow("Datenquelle:",   self.quelle_edit)
+        t1.addRow("Preis (€/kg):",  self.preis_spin)
         tabs.addTab(tab1, "Allgemein")
 
         # Tab 2: Hauptnährstoffe
@@ -238,6 +247,7 @@ class FuttermittelDialog(QDialog):
             "produkt_typ":      self.typ_edit.text().strip() or None,
             "wassergehalt_pct": self.wasser_spin.value(),
             "quelle":           self.quelle_edit.text().strip() or "Eigeneingabe",
+            "preis_pro_kg":     self.preis_spin.value() or None,
         }
 
         for key, widget in self.f.items():
@@ -511,13 +521,21 @@ class FuttermittelView(QWidget):
         self._lade_daten()
 
     def _setup_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 25, 30, 25)
-        layout.setSpacing(15)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(30, 25, 30, 25)
+        main_layout.setSpacing(15)
 
         titel = QLabel("Futtermittel-Datenbank")
         titel.setObjectName("section_title")
-        layout.addWidget(titel)
+        main_layout.addWidget(titel)
+
+        self._tabs = QTabWidget()
+
+        # ── Tab 1: Futtermittel ──
+        fm_tab = QWidget()
+        layout = QVBoxLayout(fm_tab)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(10)
 
         # Filter + Aktionen
         filter_layout = QHBoxLayout()
@@ -555,6 +573,9 @@ class FuttermittelView(QWidget):
             "Energie (MJ/kg)", "Rohprotein (%)", "Quelle"
         ])
         self.tabelle.horizontalHeader().setStretchLastSection(True)
+        self.tabelle.setSortingEnabled(True)
+        self.tabelle.horizontalHeader().setSortIndicatorShown(True)
+        self.tabelle.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.tabelle.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tabelle.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tabelle.doubleClicked.connect(self._bearbeiten)
@@ -572,18 +593,80 @@ class FuttermittelView(QWidget):
         btn_layout.addWidget(loeschen_btn)
         layout.addLayout(btn_layout)
 
+        self._tabs.addTab(fm_tab, "🌾 Futtermittel")
+
+        # ── Tab 2: Heu-Qualitäten ──
+        self._tabs.addTab(self._baue_heu_tab(), "🌿 Heu-Qualitäten")
+
+        main_layout.addWidget(self._tabs)
+
+    def _baue_heu_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(10)
+
+        info = QLabel(
+            "Heu-Qualitätsstufen – werden im Rationsrechner als Grundfutter ausgewählt. "
+            "Nährwertbereiche nach GfE-Standard; bei der Berechnung wird der Mittelwert verwendet."
+        )
+        info.setObjectName("info_label")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        self.heu_tabelle = QTableWidget(0, 5)
+        self.heu_tabelle.setHorizontalHeaderLabels([
+            "Bezeichnung", "Energie (MJ/kg TS)", "Rohprotein (%)",
+            "NSC max (%)", "Beschreibung"
+        ])
+        hh = self.heu_tabelle.horizontalHeader()
+        hh.setStretchLastSection(True)
+        self.heu_tabelle.setColumnWidth(0, 270)
+        self.heu_tabelle.setColumnWidth(1, 170)
+        self.heu_tabelle.setColumnWidth(2, 150)
+        self.heu_tabelle.setColumnWidth(3, 100)
+        self.heu_tabelle.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.heu_tabelle.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.heu_tabelle.setSortingEnabled(True)
+        layout.addWidget(self.heu_tabelle)
+
+        return tab
+
     def _lade_daten(self):
         self._daten = database.alle_futtermittel()
         self._befuelle_tabelle(self._daten)
+        self._lade_heu_daten()
+
+    def _lade_heu_daten(self):
+        self.heu_tabelle.setSortingEnabled(False)
+        self.heu_tabelle.setRowCount(0)
+        for h in database.heu_qualitaeten():
+            row = self.heu_tabelle.rowCount()
+            self.heu_tabelle.insertRow(row)
+            self.heu_tabelle.setItem(row, 0, QTableWidgetItem(h["bezeichnung"]))
+            self.heu_tabelle.setItem(row, 1, QTableWidgetItem(
+                f"{h['energie_min']:.1f} – {h['energie_max']:.1f}"
+            ))
+            self.heu_tabelle.setItem(row, 2, QTableWidgetItem(
+                f"{h['rp_min_pct']:.1f} – {h['rp_max_pct']:.1f}"
+            ))
+            self.heu_tabelle.setItem(row, 3, QTableWidgetItem(
+                f"{h['zucker_staerke_max_pct']:.1f}"
+            ))
+            self.heu_tabelle.setItem(row, 4, QTableWidgetItem(h.get("beschreibung") or ""))
+        self.heu_tabelle.setSortingEnabled(True)
 
     def _befuelle_tabelle(self, daten):
+        self.tabelle.setSortingEnabled(False)  # während Befüllung deaktivieren
         self.tabelle.setRowCount(0)
         for fm in daten:
             row = self.tabelle.rowCount()
             self.tabelle.insertRow(row)
             ist_misch = fm.get("kategorie") == "Mischfutter"
             name_text = ("⚗ " if ist_misch else "") + fm["name"]
-            self.tabelle.setItem(row, 0, QTableWidgetItem(name_text))
+            name_item = QTableWidgetItem(name_text)
+            name_item.setData(Qt.ItemDataRole.UserRole, fm)  # fm-Daten an Zeile binden
+            self.tabelle.setItem(row, 0, name_item)
             self.tabelle.setItem(row, 1, QTableWidgetItem(fm.get("hersteller") or "–"))
             self.tabelle.setItem(row, 2, QTableWidgetItem(fm.get("kategorie") or ""))
 
@@ -602,6 +685,7 @@ class FuttermittelView(QWidget):
                     item = self.tabelle.item(row, col)
                     if item:
                         item.setBackground(farbe)
+        self.tabelle.setSortingEnabled(True)  # Sortierung wieder aktivieren
 
     def _filter(self):
         suche = self.suche_edit.text().lower()
@@ -620,10 +704,10 @@ class FuttermittelView(QWidget):
         row = self.tabelle.currentRow()
         if row < 0:
             return None
-        try:
-            return self._gefilterte[row]
-        except AttributeError:
-            return self._daten[row] if row < len(self._daten) else None
+        item = self.tabelle.item(row, 0)
+        if item is None:
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
 
     def _neu(self):
         dialog = FuttermittelDialog(parent=self)
