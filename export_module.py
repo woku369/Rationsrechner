@@ -298,6 +298,9 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     """
     Erstellt ein druckbares A4-Leerformular zur Ist-Status-Erhebung im Stall.
     Kein Pferd-Objekt nötig – alle Felder sind zum Handausfüllen vorgesehen.
+    Optimiert für 2-seitigen Druck (doppelseitig = 1 Blatt Papier).
+    Seite 1: Abschnitte 1–4 (Pferd, Gesundheit, Haltung, Weide)
+    Seite 2: Abschnitte 5–9 (Grundfutter, Kraftfutter, Beobachtungen, Notizen, Unterschrift)
     """
     try:
         from reportlab.lib.pagesizes import A4
@@ -306,18 +309,20 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         from reportlab.lib.units import cm, mm
         from reportlab.platypus import (
             SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
-            HRFlowable, KeepTogether, Flowable
+            HRFlowable, KeepTogether, Flowable, PageBreak
         )
         from reportlab.pdfbase import pdfmetrics
     except ImportError:
         raise RuntimeError("reportlab ist nicht installiert.")
 
-    DUNKELBLAU = colors.HexColor("#2E4057")
-    MITTELBLAU = colors.HexColor("#4A90D9")
-    HELLBLAU   = colors.HexColor("#D0E8FF")
-    HELLGRAU   = colors.HexColor("#F5F5F0")
-    RAHMEN     = colors.HexColor("#B0B8C1")
-    WEISS      = colors.white
+    DUNKELBLAU  = colors.HexColor("#2E4057")
+    MITTELBLAU  = colors.HexColor("#4A90D9")
+    HELLBLAU    = colors.HexColor("#D0E8FF")
+    HELLGRAU    = colors.HexColor("#F5F5F0")
+    RAHMEN      = colors.HexColor("#B0B8C1")
+    WEISS       = colors.white
+    SOMMER_BLAU = colors.HexColor("#2E7D32")
+    WINTER_BLAU = colors.HexColor("#1565C0")
 
     styles = getSampleStyleSheet()
 
@@ -325,54 +330,54 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         base = styles.get(name) or styles["Normal"]
         return ParagraphStyle(f"_EB_{name}_{id(kw)}", parent=base, **kw)
 
-    s_titel   = S("Title",   fontSize=15, textColor=DUNKELBLAU, spaceAfter=1*mm)
-    s_sub     = S("Normal",  fontSize=8,  textColor=colors.grey, spaceAfter=3*mm)
-    s_sekt    = S("Normal",  fontSize=9,  textColor=WEISS,
-                  fontName="Helvetica-Bold", spaceAfter=0, spaceBefore=0)
-    s_body    = S("Normal",  fontSize=8,  leading=12)
-    s_klein   = S("Normal",  fontSize=7,  textColor=colors.grey,  leading=10)
-    s_footer  = S("Normal",  fontSize=7,  textColor=colors.grey)
+    s_titel  = S("Title",  fontSize=13, textColor=DUNKELBLAU, spaceAfter=0.5*mm)
+    s_sub    = S("Normal", fontSize=7,  textColor=colors.grey, spaceAfter=1*mm)
+    s_sekt   = S("Normal", fontSize=8.5, textColor=WEISS,
+                 fontName="Helvetica-Bold", spaceAfter=0, spaceBefore=0)
+    s_body   = S("Normal", fontSize=7.5, leading=10)
+    s_klein  = S("Normal", fontSize=7,  textColor=colors.grey, leading=9)
+    s_footer = S("Normal", fontSize=6.5, textColor=colors.grey)
 
     doc = SimpleDocTemplate(
         ziel_pfad, pagesize=A4,
-        leftMargin=1.8*cm, rightMargin=1.8*cm,
-        topMargin=1.8*cm, bottomMargin=2*cm
+        leftMargin=1.3*cm, rightMargin=1.3*cm,
+        topMargin=1.3*cm, bottomMargin=1.3*cm
     )
 
     # -----------------------------------------------------------------------
     # Helfer
     # -----------------------------------------------------------------------
-    PAGE_W = A4[0] - 3.6*cm   # Nutzbarer Seitenbereich
+    PAGE_W = A4[0] - 2.6*cm   # Nutzbarer Seitenbereich (~18.4 cm)
 
     def sektion(text: str):
         """Farbiger Abschnittsheader."""
         t = Table([[Paragraph(f"  {text}", s_sekt)]],
-                  colWidths=[PAGE_W], rowHeights=[6*mm])
+                  colWidths=[PAGE_W], rowHeights=[5*mm])
         t.setStyle(TableStyle([
-            ("BACKGROUND",  (0, 0), (-1, -1), DUNKELBLAU),
-            ("TOPPADDING",  (0, 0), (-1, -1), 1),
+            ("BACKGROUND",    (0, 0), (-1, -1), DUNKELBLAU),
+            ("TOPPADDING",    (0, 0), (-1, -1), 1),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
         ]))
         return t
 
     def linie(breite=PAGE_W, farbe=RAHMEN, dicke=0.4):
         return HRFlowable(width=breite, thickness=dicke,
-                          color=farbe, spaceAfter=1*mm, spaceBefore=0)
+                          color=farbe, spaceAfter=0.5*mm, spaceBefore=0)
 
     class _CheckboxRow(Flowable):
         """Zeichnet eine Zeile mit Kästchen (nur Rahmen, kein Fill) + Labels."""
-        def __init__(self, optionen, vorsatz="", font_size=8, line_height=12,
-                     box_size=6, gap_label=3, gap_item=8):
+        def __init__(self, optionen, vorsatz="", font_size=7.5, line_height=10,
+                     box_size=5.5, gap_label=2.5, gap_item=7):
             super().__init__()
-            self._optionen  = optionen
-            self._vorsatz   = vorsatz
-            self._fs        = font_size
-            self._lh        = line_height
-            self._box       = box_size
-            self._gap_l     = gap_label
-            self._gap_i     = gap_item
-            self.height     = line_height
-            self.width      = PAGE_W
+            self._optionen = optionen
+            self._vorsatz  = vorsatz
+            self._fs       = font_size
+            self._lh       = line_height
+            self._box      = box_size
+            self._gap_l    = gap_label
+            self._gap_i    = gap_item
+            self.height    = line_height
+            self.width     = PAGE_W
 
         def _calc_width(self, canvas_obj, text, fs):
             from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -404,9 +409,9 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     def eingabe_zeile(label: str, breite_linie=8*cm, einheit=""):
         """Beschriftung + Strich + optionale Einheit als Tabellen-Zeile."""
         linie_zelle = Table([[""]],
-                            colWidths=[breite_linie], rowHeights=[5*mm])
+                            colWidths=[breite_linie], rowHeights=[4*mm])
         linie_zelle.setStyle(TableStyle([
-            ("LINEBELOW", (0, 0), (0, 0), 0.5, RAHMEN),
+            ("LINEBELOW",     (0, 0), (0, 0), 0.5, RAHMEN),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ]))
         row = [[Paragraph(label, s_body), linie_zelle]]
@@ -421,11 +426,11 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                   for s in spalten]
         data = [header] + [[""] * len(spalten) for _ in range(zeilen_anzahl)]
         cw = col_breiten or [PAGE_W / len(spalten)] * len(spalten)
-        t = Table(data, colWidths=cw, rowHeights=[6*mm] + [8*mm] * zeilen_anzahl)
+        t = Table(data, colWidths=cw, rowHeights=[5*mm] + [6*mm] * zeilen_anzahl)
         t.setStyle(TableStyle([
             ("BACKGROUND",    (0, 0), (-1, 0), HELLBLAU),
             ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE",      (0, 0), (-1, -1), 8),
+            ("FONTSIZE",      (0, 0), (-1, -1), 7),
             ("GRID",          (0, 0), (-1, -1), 0.4, RAHMEN),
             ("ROWBACKGROUNDS",(0, 1), (-1, -1), [WEISS, HELLGRAU]),
             ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
@@ -447,11 +452,11 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     ]
     kopf_rechts = [
         [Paragraph("Datum der Erhebung:", s_body)],
-        [Table([[""]], colWidths=[4*cm], rowHeights=[5*mm],
+        [Table([[""]], colWidths=[4*cm], rowHeights=[4*mm],
                style=[("LINEBELOW", (0,0), (0,0), 0.5, RAHMEN),
                       ("BOTTOMPADDING", (0,0), (-1,-1), 0)])],
         [Paragraph("Erhoben von:", s_body)],
-        [Table([[""]], colWidths=[4*cm], rowHeights=[5*mm],
+        [Table([[""]], colWidths=[4*cm], rowHeights=[4*mm],
                style=[("LINEBELOW", (0,0), (0,0), 0.5, RAHMEN),
                       ("BOTTOMPADDING", (0,0), (-1,-1), 0)])],
     ]
@@ -460,9 +465,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
           Table(kopf_rechts, colWidths=[5*cm])]],
         colWidths=[PAGE_W - 5*cm, 5*cm]
     )
-    kopf.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-    ]))
+    kopf.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
     story.append(kopf)
     story.append(linie(dicke=1.5, farbe=DUNKELBLAU))
 
@@ -470,7 +473,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     # 1) PFERD & BESITZER
     # =========================================================
     story.append(sektion("1  |  Pferd & Betrieb"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     block1 = Table([
         eingabe_zeile("Name des Pferdes:", (PAGE_W / 2) - 3.5*cm) +
@@ -479,36 +482,36 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         eingabe_zeile("Stallbezeichnung / Standort:", (PAGE_W / 2) - 4*cm),
     ], colWidths=[3.5*cm, (PAGE_W / 2) - 3.5*cm, 4*cm, (PAGE_W / 2) - 4*cm])
     block1.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+        ("TOPPADDING",    (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(block1)
 
     KG_LABEL = 2.8*cm
-    KG_LINE  = 4*cm
-    KG_UNIT  = 4.5*cm   # "kg  (□ gewogen  □ geschätzt)"
-    ALT_LABEL = 2.0*cm
-    ALT_LINE  = 2.5*cm
-    ALT_UNIT  = 1.2*cm  # "Jahre"
-    BCS_LABEL = PAGE_W - KG_LABEL - KG_LINE - KG_UNIT - ALT_LABEL - ALT_LINE - ALT_UNIT - 2*cm
-    BCS_LINE  = 2*cm
+    KG_LINE  = 3.5*cm
+    KG_UNIT  = 4.0*cm
+    ALT_LABEL = 1.8*cm
+    ALT_LINE  = 2.2*cm
+    ALT_UNIT  = 1.2*cm
+    BCS_LABEL = PAGE_W - KG_LABEL - KG_LINE - KG_UNIT - ALT_LABEL - ALT_LINE - ALT_UNIT - 1.8*cm
+    BCS_LINE  = 1.8*cm
 
     block2 = Table([
         eingabe_zeile("Körpergewicht:", KG_LINE, "kg") +
-        [Paragraph("(", s_body), _CheckboxRow(["gewogen", "geschätzt"], font_size=8, line_height=12, box_size=6)] +
+        [Paragraph("(", s_body), _CheckboxRow(["gewogen", "geschätzt"], font_size=7.5, line_height=10, box_size=5.5)] +
         eingabe_zeile("Alter:", ALT_LINE, "Jahre") +
         [Paragraph("BCS (1–9):", s_body),
-         Table([[""]], colWidths=[BCS_LINE], rowHeights=[5*mm],
+         Table([[""]], colWidths=[BCS_LINE], rowHeights=[4*mm],
                style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                       ("BOTTOMPADDING",(0,0),(-1,-1),0)])],
-    ], colWidths=[KG_LABEL, KG_LINE, 0.5*cm, 3.8*cm,
+    ], colWidths=[KG_LABEL, KG_LINE, 0.5*cm, 3.5*cm,
                   ALT_LABEL, ALT_LINE, ALT_UNIT,
                   BCS_LABEL, BCS_LINE])
     block2.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+        ("TOPPADDING",    (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(block2)
 
@@ -516,159 +519,155 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     SM_LABEL = 4.0*cm
     SM_LINE  = 2.5*cm
     SM_UNIT  = 0.9*cm
-    story.append(Spacer(1, 1*mm))
     stockmass_row = Table([
         [Paragraph("Stockmaß (optional):", s_body),
-         Table([[""]], colWidths=[SM_LINE], rowHeights=[5*mm],
+         Table([[""]], colWidths=[SM_LINE], rowHeights=[4*mm],
                style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                       ("BOTTOMPADDING",(0,0),(-1,-1),0)]),
          Paragraph("cm", s_klein),
          Paragraph(
-             "<font color='#888888' size='7'>"
-             "(Körperindex = Gewicht / Stockmaß² – Grundlage für rassetypische Gewichtsbewertung)</font>",
+             "<font color='#888888' size='6.5'>"
+             "(Körperindex = Gewicht / Stockmaß²)</font>",
              s_klein)],
     ], colWidths=[SM_LABEL, SM_LINE, SM_UNIT, PAGE_W - SM_LABEL - SM_LINE - SM_UNIT])
     stockmass_row.setStyle(TableStyle([
-        ("VALIGN", (0,0), (-1,-1), "BOTTOM"),
-        ("TOPPADDING", (0,0), (-1,-1), 2),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("VALIGN",        (0,0), (-1,-1), "BOTTOM"),
+        ("TOPPADDING",    (0,0), (-1,-1), 1),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 2),
     ]))
     story.append(stockmass_row)
-    story.append(Spacer(1, 1*mm))
+    story.append(Spacer(1, 0.5*mm))
     story.append(checkbox_zeile("Stute", "Hengst", "Wallach",
                                 vorsatz="Geschlecht:"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
     story.append(checkbox_zeile(
         "Haltung / Rente", "Freizeitreiten", "Leichte Arbeit (<1 h/Tag)",
         "Mittlere Arbeit (1–2 h/Tag)", "Schwere Arbeit (>2 h/Tag)",
         vorsatz="Nutzung:"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
 
     tr_lak = Table([
         [Paragraph("Trächtigkeit:", s_body),
          checkbox_zeile("nein", "ja, Monat:"),
-         Table([[""]], colWidths=[1.5*cm], rowHeights=[5*mm],
+         Table([[""]], colWidths=[1.3*cm], rowHeights=[4*mm],
                style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                       ("BOTTOMPADDING",(0,0),(-1,-1),0)]),
          Paragraph("", s_body),
          Paragraph("Laktation:", s_body),
          checkbox_zeile("nein", "ja, Monat:"),
-         Table([[""]], colWidths=[1.5*cm], rowHeights=[5*mm],
+         Table([[""]], colWidths=[1.3*cm], rowHeights=[4*mm],
                style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                       ("BOTTOMPADDING",(0,0),(-1,-1),0)]),
          ],
-    ], colWidths=[2.5*cm, 4.5*cm, 1.5*cm, 0.5*cm, 2.5*cm, 4*cm, 1.5*cm])
+    ], colWidths=[2.5*cm, 4.2*cm, 1.3*cm, 0.5*cm, 2.5*cm, 4.0*cm, 1.3*cm])
     tr_lak.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(tr_lak)
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # =========================================================
     # 2) GESUNDHEIT / DIAGNOSEN
     # =========================================================
     story.append(sektion("2  |  Gesundheit & besondere Diagnosen"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
     story.append(checkbox_zeile(
         "EMS", "Cushing / PPID", "PSSM1", "PSSM2 / MIM",
         "Hufrehe (akut)", "Hufrehe (chron.)", "Magengeschwüre"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
     story.append(checkbox_zeile(
         "Arthrose / Lahmheit", "Zahnprobleme / Schluckbeschwerden",
         "Atemwegserkrankung (COPD/RAO)", "Herzprobleme", "Ekzemer"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
 
     zaehne_row = Table([
         eingabe_zeile("Zähne zuletzt gemacht:", PAGE_W - 5.5*cm)
     ], colWidths=[5.5*cm, PAGE_W - 5.5*cm])
     zaehne_row.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(zaehne_row)
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
 
     diag_sonst = Table([
         eingabe_zeile("Sonstige Diagnosen / Medikamente:", PAGE_W - 4.5*cm)
     ], colWidths=[4.5*cm, PAGE_W - 4.5*cm])
     diag_sonst.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(diag_sonst)
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # =========================================================
     # 3) HALTUNG & BEWEGUNG
     # =========================================================
     story.append(sektion("3  |  Haltung & Bewegung"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
     story.append(checkbox_zeile(
         "Einzelbox", "Gruppenbox", "Offenstall", "Paddockbox",
         "Aktivstall / Laufstall",
         vorsatz="Haltungsform:"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
     story.append(checkbox_zeile(
         "Selbsttränke (unbegrenzt)", "Eimer (Menge/Tag: ____ L)",
         "Bach / Teich / Naturquelle",
         vorsatz="Wasser:"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
 
     bew = Table([
         [Paragraph("Bewegung/Arbeit pro Tag:", s_body),
          checkbox_zeile("keine", "< 30 min", "30–60 min", "1–2 h", "> 2 h"),
          Paragraph("Weidegang täglich:", s_body),
-         Table([[""]], colWidths=[1.5*cm], rowHeights=[5*mm],
+         Table([[""]], colWidths=[1.3*cm], rowHeights=[4*mm],
                style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                       ("BOTTOMPADDING",(0,0),(-1,-1),0)]),
          Paragraph("h", s_body)],
-    ], colWidths=[4.5*cm, 6.5*cm, 4*cm, 1.5*cm, 0.5*cm])
+    ], colWidths=[4.3*cm, 6.2*cm, 3.8*cm, 1.3*cm, 0.5*cm])
     bew.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",        (0, 0), (-1, -1), "BOTTOM"),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(bew)
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # =========================================================
     # 4) WEIDE
     # =========================================================
     story.append(sektion("4  |  Weide & Grünfutter"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # Sommer-Spalte / Winter-Spalte nebeneinander
     def sub_header(text, farbe=MITTELBLAU):
         t = Table([[Paragraph(f"  {text}", S("Normal", fontSize=8,
                    fontName="Helvetica-Bold", textColor=WEISS))]],
-                  colWidths=[(PAGE_W / 2) - 3*mm], rowHeights=[5*mm])
+                  colWidths=[(PAGE_W / 2) - 3*mm], rowHeights=[4.5*mm])
         t.setStyle(TableStyle([
-            ("BACKGROUND", (0,0), (-1,-1), farbe),
-            ("TOPPADDING", (0,0), (-1,-1), 0),
+            ("BACKGROUND",    (0,0), (-1,-1), farbe),
+            ("TOPPADDING",    (0,0), (-1,-1), 0),
             ("BOTTOMPADDING", (0,0), (-1,-1), 0),
         ]))
         return t
-
-    SOMMER_BLAU = colors.HexColor("#2E7D32")
-    WINTER_BLAU = colors.HexColor("#1565C0")
 
     weide_sommer = [
         sub_header("\u2600\ufe0f  Sommer", SOMMER_BLAU),
         _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)",
                       "Weide (begrenzt)", "Weide (üppig)"],
-                     font_size=7.5, line_height=12, box_size=6),
+                     font_size=7.5, line_height=10, box_size=5.5),
         _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)", "abends (<6 h)", "ganztags"],
-                     vorsatz="Zeiten:", font_size=7.5, line_height=12, box_size=6),
+                     vorsatz="Zeiten:", font_size=7.5, line_height=10, box_size=5.5),
         _CheckboxRow(["ganzjährig", "Saisonal:"],
-                     vorsatz="Periode:", font_size=7.5, line_height=12, box_size=6),
+                     vorsatz="Periode:", font_size=7.5, line_height=10, box_size=5.5),
     ]
     weide_winter = [
         sub_header("\u2744\ufe0f  Winter", WINTER_BLAU),
         _CheckboxRow(["kein Weidegang", "Koppel (kein Bewuchs)",
                       "Weide wenn mögl.", "Paddock mit Raufutter"],
-                     font_size=7.5, line_height=12, box_size=6),
+                     font_size=7.5, line_height=10, box_size=5.5),
         _CheckboxRow(["morgens (<6 h)", "mittags (<6 h)", "abends (<6 h)", "gar nicht"],
-                     vorsatz="Zeiten:", font_size=7.5, line_height=12, box_size=6),
+                     vorsatz="Zeiten:", font_size=7.5, line_height=10, box_size=5.5),
         Spacer(1, 3*mm),
     ]
     weide_split = Table(
@@ -679,37 +678,39 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         colWidths=[(PAGE_W / 2) - 1*mm, (PAGE_W / 2) - 1*mm])
     weide_split.setStyle(TableStyle([
         ("VALIGN",        (0, 0), (-1, -1), "TOP"),
-        ("TOPPADDING",    (0, 0), (-1, -1), 2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("TOPPADDING",    (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
         ("LEFTPADDING",   (1, 0), (1, -1), 4),
     ]))
     story.append(weide_split)
-    story.append(Spacer(1, 2*mm))
+
+    # ── Seitenumbruch: Seite 1 endet hier (doppelseitiger Druck = 1 Blatt) ──
+    story.append(PageBreak())
 
     # =========================================================
     # 5) GRUNDFUTTER (Heu / Raufutter)
     # =========================================================
     story.append(sektion("5  |  Grundfutter / Heu / Raufutter"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
     story.append(Paragraph(
         "Heu, Heulage, Stroh, Heucobs, Häcksel, gedämpftes Heu usw. – getrennt nach Saison eintragen.",
         s_klein))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
 
-    def heu_sub_tabelle(saison_label, farbe, zeilen=3):
+    def heu_sub_tabelle(saison_label, farbe, zeilen=2):
         hdr = Table([[Paragraph(f"  {saison_label}", S("Normal", fontSize=8,
                      fontName="Helvetica-Bold", textColor=WEISS))]],
-                    colWidths=[PAGE_W], rowHeights=[5*mm])
+                    colWidths=[PAGE_W], rowHeights=[4.5*mm])
         hdr.setStyle(TableStyle([
-            ("BACKGROUND", (0,0), (-1,-1), farbe),
-            ("TOPPADDING", (0,0), (-1,-1), 0),
+            ("BACKGROUND",    (0,0), (-1,-1), farbe),
+            ("TOPPADDING",    (0,0), (-1,-1), 0),
             ("BOTTOMPADDING", (0,0), (-1,-1), 0),
         ]))
         tbl = feingitter_tabelle(
             spalten=[
                 "Produkt / Beschreibung",
-                "Qualität\n(sehr gut / gut / mittel / gering)",
-                "Menge\nkg / Tag (FM)",
+                "Qualität (sehr gut / gut / mittel / gering)",
+                "Menge kg/Tag",
                 "Anmerkung",
             ],
             zeilen_anzahl=zeilen,
@@ -717,57 +718,57 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         )
         return [hdr, tbl]
 
-    for elem in heu_sub_tabelle("\u2600\ufe0f  Sommer-Fütterung (Heu / Raufutter)", SOMMER_BLAU):
+    for elem in heu_sub_tabelle("\u2600\ufe0f  Sommer-Fütterung (Heu / Raufutter)", SOMMER_BLAU, zeilen=2):
         story.append(elem)
-    story.append(Spacer(1, 1.5*mm))
-    for elem in heu_sub_tabelle("\u2744\ufe0f  Winter-Fütterung (Heu / Raufutter + Mash)", WINTER_BLAU, zeilen=4):
+    story.append(Spacer(1, 1*mm))
+    for elem in heu_sub_tabelle("\u2744\ufe0f  Winter-Fütterung (Heu / Raufutter + Mash)", WINTER_BLAU, zeilen=3):
         story.append(elem)
 
     # Mash-Hinweis Winter
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
     mash_row = Table([
-        [_CheckboxRow(["ja", "nein"], vorsatz="Mash im Winter zugefüttert:", font_size=8,
-                      line_height=12, box_size=6),
+        [_CheckboxRow(["ja", "nein"], vorsatz="Mash im Winter zugefüttert:", font_size=7.5,
+                      line_height=10, box_size=5.5),
          Paragraph("Produkt/Menge:", s_body),
-         Table([[""]], colWidths=[PAGE_W - 10*cm], rowHeights=[5*mm],
+         Table([[""]], colWidths=[PAGE_W - 10*cm], rowHeights=[4*mm],
                style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                       ("BOTTOMPADDING",(0,0),(-1,-1),0)])],
     ], colWidths=[6*cm, 2.5*cm, PAGE_W - 8.5*cm])
     mash_row.setStyle(TableStyle([
-        ("VALIGN", (0,0), (-1,-1), "BOTTOM"),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("VALIGN",        (0,0), (-1,-1), "BOTTOM"),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 2),
     ]))
     story.append(mash_row)
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # =========================================================
     # 6) KRAFTFUTTER & ERGÄNZUNGEN
     # =========================================================
     story.append(sektion("6  |  Kraftfutter, Ergänzungsfutter & Mineralien"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
     story.append(Paragraph(
         "Alle weiteren Futtermittel: Müsli, Pellets, Mineralfutter, Öle, "
         "Ergänzungen, Kräuter, Leckerlis usw.",
         s_klein))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
     story.append(feingitter_tabelle(
         spalten=[
             "Produkt / Handelsname",
             "Hersteller",
-            "Menge\ng oder kg / Tag",
-            "Verabreichung\n(morgens / abends / gesamt)",
+            "Menge g od. kg/Tag",
+            "Verabreichung (morgens / abends)",
             "Anmerkung",
         ],
-        zeilen_anzahl=9,
+        zeilen_anzahl=7,
         col_breiten=[5.5*cm, 3.5*cm, 2.8*cm, 4*cm, 3.2*cm],
     ))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # =========================================================
     # 7) BEOBACHTUNGEN & ZUSTAND
     # =========================================================
     story.append(sektion("7  |  Beobachtungen & Allgemeinzustand"))
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     beob_data = [
         [Paragraph("Fressverhalten:", s_body),
@@ -795,33 +796,33 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                        colWidths=[3.8*cm, PAGE_W - 3.8*cm])
     beob_table.setStyle(TableStyle([
         ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
-        ("TOPPADDING",    (0, 0), (-1, -1), 2),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("TOPPADDING",    (0, 0), (-1, -1), 1),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 1),
         ("ROWBACKGROUNDS",(0, 0), (-1, -1), [WEISS, HELLGRAU]),
         ("LINEBELOW",     (0, 0), (-1, -1), 0.3, RAHMEN),
     ]))
     story.append(beob_table)
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1*mm))
 
     # =========================================================
     # 8) NOTIZEN / FREITEXT
     # =========================================================
     story.append(sektion("8  |  Notizen & besondere Beobachtungen"))
-    story.append(Spacer(1, 1.5*mm))
+    story.append(Spacer(1, 0.8*mm))
 
     # Schreib-Zeilen
-    notiz_zeilen = 7
+    notiz_zeilen = 4
     notiz_data = [[""] for _ in range(notiz_zeilen)]
     notiz_table = Table(notiz_data,
                         colWidths=[PAGE_W],
-                        rowHeights=[8*mm] * notiz_zeilen)
+                        rowHeights=[7*mm] * notiz_zeilen)
     notiz_table.setStyle(TableStyle([
         ("LINEBELOW",     (0, 0), (-1, -1), 0.5, RAHMEN),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
         ("TOPPADDING",    (0, 0), (-1, -1), 0),
     ]))
     story.append(notiz_table)
-    story.append(Spacer(1, 3*mm))
+    story.append(Spacer(1, 1.5*mm))
 
     # =========================================================
     # 9) UNTERSCHRIFT
@@ -830,24 +831,24 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     unt_data = [[
         Table([
             [Paragraph("Ort, Datum:", s_body)],
-            [Table([[""]], colWidths=[5.5*cm], rowHeights=[5*mm],
+            [Table([[""]], colWidths=[5.5*cm], rowHeights=[4*mm],
                    style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                           ("BOTTOMPADDING",(0,0),(-1,-1),0)])],
         ], colWidths=[7*cm]),
         Table([
             [Paragraph("Unterschrift / Kürzel der erhebenden Person:", s_body)],
-            [Table([[""]], colWidths=[8*cm], rowHeights=[5*mm],
+            [Table([[""]], colWidths=[8*cm], rowHeights=[4*mm],
                    style=[("LINEBELOW",(0,0),(0,0),0.5,RAHMEN),
                           ("BOTTOMPADDING",(0,0),(-1,-1),0)])],
         ], colWidths=[PAGE_W - 7*cm]),
     ]]
     unt_table = Table(unt_data, colWidths=[7*cm, PAGE_W - 7*cm])
     unt_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("VALIGN",     (0, 0), (-1, -1), "BOTTOM"),
+        ("TOPPADDING", (0, 0), (-1, -1), 2),
     ]))
     story.append(unt_table)
-    story.append(Spacer(1, 2*mm))
+    story.append(Spacer(1, 1.5*mm))
 
     # Fußzeile
     story.append(linie(dicke=0.4))
