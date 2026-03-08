@@ -166,114 +166,201 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
     story = []
 
     # Farben
-    DUNKELBLAU = colors.HexColor("#2E4057")
-    HELLBLAU   = colors.HexColor("#4A90D9")
-    ROT        = colors.HexColor("#FF6B6B")
-    GRUEN      = colors.HexColor("#6BCB77")
-    GRAU       = colors.HexColor("#F0F0F0")
+    DUNKELBLAU  = colors.HexColor("#2E4057")
+    HELLBLAU    = colors.HexColor("#4A90D9")
+    HELLBLAU_BG = colors.HexColor("#EAF3FB")   # dezentes Blau für Bedarf-Spalte
+    HELLGRUEN_BG= colors.HexColor("#EAF7EE")   # dezentes Grün für Ist-Spalte
+    ROT         = colors.HexColor("#FF6B6B")
+    GRUEN       = colors.HexColor("#6BCB77")
+    GRAU        = colors.HexColor("#F0F0F0")
+    MITTELGRAU  = colors.HexColor("#CCCCCC")
 
-    style_title = ParagraphStyle("title", parent=styles["Title"],
-                                 textColor=DUNKELBLAU, fontSize=16)
-    style_h2    = ParagraphStyle("h2", parent=styles["Heading2"],
-                                 textColor=DUNKELBLAU)
-    style_normal= styles["Normal"]
+    style_title  = ParagraphStyle("title", parent=styles["Title"],
+                                  textColor=DUNKELBLAU, fontSize=16)
+    style_h2     = ParagraphStyle("h2", parent=styles["Heading2"],
+                                  textColor=DUNKELBLAU, spaceAfter=4)
+    style_normal = styles["Normal"]
+    style_klein  = ParagraphStyle("klein", parent=styles["Normal"],
+                                  fontSize=8, textColor=colors.grey)
 
-    # Titel
+    # ── Kopfzeile ──────────────────────────────────────────────────────────
     story.append(Paragraph("Pferde-Rationsauswertung", style_title))
     story.append(Paragraph(
-        f"Erstellt am {datetime.now().strftime('%d.%m.%Y %H:%M')} | "
-        f"Pferd: <b>{pferd.get('name','')}</b> | "
-        f"Gewicht: <b>{pferd.get('gewicht_kg',0):.0f} kg</b>",
+        f"Erstellt am {datetime.now().strftime('%d.%m.%Y %H:%M')} &nbsp;|&nbsp; "
+        f"Pferd: <b>{pferd.get('name','')}</b>",
         style_normal))
+    story.append(Spacer(1, 0.4*cm))
+
+    # ── Pferdedaten-Kasten ─────────────────────────────────────────────────
+    story.append(Paragraph("Pferdeinfo", style_h2))
+    kgw         = pferd.get("gewicht_kg") or 0
+    stockmass   = pferd.get("stockmass_cm") or 0
+    nutzung     = pferd.get("nutzung") or "–"
+    rasse       = pferd.get("rasse_typ") or "–"
+    besitzer    = pferd.get("kunden_name") or pferd.get("besitzer") or "–"
+    diag_raw    = pferd.get("diagnosen") or ""
+    diag_liste  = [d.strip() for d in diag_raw.split(",") if d.strip()]
+    diag_txt    = ", ".join(diag_liste) if diag_liste else "keine"
+    bcs         = pferd.get("bcs") or pferd.get("bcs_wert") or "–"
+
+    # Körperindex
+    if stockmass and stockmass >= 50:
+        ki = kgw / (stockmass / 100.0) ** 2
+        ki_txt = f"{ki:.0f} kg/m²"
+    else:
+        ki_txt = "–"
+
+    pinfo_data = [
+        ["Besitzer / Betrieb", besitzer,  "Rasse / Typ",    rasse],
+        ["Gewicht",            f"{kgw:.0f} kg",
+         "Stockmaß",           f"{stockmass:.0f} cm" if stockmass else "–"],
+        ["Körperindex (KI)",   ki_txt,    "Nutzung",        nutzung],
+        ["BCS (1–9)",          str(bcs),  "Diagnosen",      diag_txt],
+    ]
+    pinfo_table = Table(pinfo_data, colWidths=[3.5*cm, 5.5*cm, 3*cm, 5.5*cm])
+    pinfo_table.setStyle(TableStyle([
+        ("FONTNAME",      (0,0), (0,-1), "Helvetica-Bold"),
+        ("FONTNAME",      (2,0), (2,-1), "Helvetica-Bold"),
+        ("FONTSIZE",      (0,0), (-1,-1), 9),
+        ("ROWBACKGROUNDS",(0,0), (-1,-1), [colors.white, GRAU]),
+        ("GRID",          (0,0), (-1,-1), 0.3, MITTELGRAU),
+        ("TOPPADDING",    (0,0), (-1,-1), 3),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("LEFTPADDING",   (0,0), (-1,-1), 5),
+    ]))
+    story.append(pinfo_table)
     story.append(Spacer(1, 0.5*cm))
 
-    # Rations-Positionen
-    story.append(Paragraph("Futterration", style_h2))
-    pos_data = [["Futtermittel", "Menge FM (kg)", "TS (kg)", "Energie (MJ)", "RP (g)"]]
+    # ── Futterration ───────────────────────────────────────────────────────
+    story.append(Paragraph("Futterration (pro Tag)", style_h2))
+    pos_header = ["Futtermittel",
+                  "Verabreicht\n(kg FM)",
+                  "Aufgenommen\n(kg FM)",
+                  "TS\n(kg)",
+                  "Energie\n(MJ ME)",
+                  "RP\n(g)"]
+    pos_data = [pos_header]
     for pos in positionen:
         tm = pos.menge_kg * (1 - pos.wassergehalt_pct / 100)
+        verabreicht = getattr(pos, "menge_verabreicht_kg", None) or pos.menge_kg
+        verlust     = getattr(pos, "verlust_pct", 0) or 0
+        aufgenommen = pos.menge_kg
+        if verlust > 0:
+            fm_cell = f"{aufgenommen:.2f}\n(−{verlust:.0f}% Verlust)"
+        else:
+            fm_cell = f"{aufgenommen:.2f}"
         pos_data.append([
             pos.name,
-            f"{pos.menge_kg:.2f}",
+            f"{verabreicht:.2f}",
+            fm_cell,
             f"{tm:.2f}",
             f"{tm * pos.energie_mj_me:.1f}",
             f"{tm * pos.rohprotein_pct * 10:.0f}",
         ])
 
-    pos_table = Table(pos_data, colWidths=[8*cm, 3*cm, 3*cm, 3*cm, 3*cm])
+    col_w = [6.5*cm, 2.2*cm, 2.5*cm, 2*cm, 2.3*cm, 2*cm]
+    pos_table = Table(pos_data, colWidths=col_w)
     pos_table.setStyle(TableStyle([
-        ("BACKGROUND",  (0,0), (-1,0), HELLBLAU),
-        ("TEXTCOLOR",   (0,0), (-1,0), colors.white),
-        ("FONTNAME",    (0,0), (-1,0), "Helvetica-Bold"),
+        ("BACKGROUND",     (0,0), (-1,0), HELLBLAU),
+        ("TEXTCOLOR",      (0,0), (-1,0), colors.white),
+        ("FONTNAME",       (0,0), (-1,0), "Helvetica-Bold"),
         ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, GRAU]),
-        ("GRID",        (0,0), (-1,-1), 0.5, colors.lightgrey),
-        ("FONTSIZE",    (0,0), (-1,-1), 9),
-        ("ALIGN",       (1,0), (-1,-1), "CENTER"),
+        ("GRID",           (0,0), (-1,-1), 0.5, colors.lightgrey),
+        ("FONTSIZE",       (0,0), (-1,-1), 8),
+        ("ALIGN",          (1,0), (-1,-1), "CENTER"),
+        ("VALIGN",         (0,0), (-1,-1), "MIDDLE"),
     ]))
     story.append(pos_table)
+
+    # Legende
+    story.append(Spacer(1, 0.15*cm))
+    story.append(Paragraph(
+        "FM = Frischmasse (wie vorgelegt)  ·  TS = Trockenmasse (Wassergehalt abgezogen)  ·  "
+        "RP = Rohprotein  ·  MJ ME = Megajoule umsetzbare Energie",
+        style_klein))
     story.append(Spacer(1, 0.5*cm))
 
-    # Vergleichstabelle
+    # ── Nährstoffvergleich ─────────────────────────────────────────────────
     story.append(Paragraph("Nährstoffvergleich: Bedarf vs. Ist", style_h2))
 
     vergl_data = [["Parameter", "Einheit", "Bedarf", "Ist", "Diff %", "Status"]]
     kennzahlen = [
-        ("Trockenmasse",  "kg/Tag",  bedarf.trockenmasse_kg, ist.trockenmasse_kg),
-        ("Energie",       "MJ/Tag",  bedarf.energie_mj,      ist.energie_mj),
-        ("Rohprotein",    "g/Tag",   bedarf.rp_g,            ist.rohprotein_g),
-        ("Lysin",         "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
-        ("Calcium",       "g/Tag",   bedarf.calcium_g,       ist.calcium_g),
-        ("Phosphor",      "g/Tag",   bedarf.phosphor_g,      ist.phosphor_g),
-        ("Magnesium",     "g/Tag",   bedarf.magnesium_g,     ist.magnesium_g),
-        ("Natrium",       "g/Tag",   bedarf.natrium_g,       ist.natrium_g),
-        ("Kupfer",        "mg/Tag",  bedarf.kupfer_mg,       ist.kupfer_mg),
-        ("Zink",          "mg/Tag",  bedarf.zink_mg,         ist.zink_mg),
-        ("Mangan",        "mg/Tag",  bedarf.mangan_mg,       ist.mangan_mg),
-        ("Eisen",         "mg/Tag",  bedarf.eisen_mg,        ist.eisen_mg),
-        ("Selen",         "mg/Tag",  bedarf.selen_mg,        ist.selen_mg),
-        ("Vitamin E",     "mg/Tag",  bedarf.vit_e_mg,        ist.vit_e_mg),
-        ("NSC (Stärke+Zucker)", "% TS", bedarf.nsc_max_pct,   ist.nsc_pct_von_ts),
+        ("Trockenmasse",        "kg/Tag",  bedarf.trockenmasse_kg, ist.trockenmasse_kg),
+        ("Energie",             "MJ/Tag",  bedarf.energie_mj,      ist.energie_mj),
+        ("Rohprotein",          "g/Tag",   bedarf.rp_g,            ist.rohprotein_g),
+        ("Lysin",               "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
+        ("Methionin",           "g/Tag",   bedarf.methionin_g,     ist.methionin_g),
+        ("Calcium",             "g/Tag",   bedarf.calcium_g,       ist.calcium_g),
+        ("Phosphor",            "g/Tag",   bedarf.phosphor_g,      ist.phosphor_g),
+        ("Magnesium",           "g/Tag",   bedarf.magnesium_g,     ist.magnesium_g),
+        ("Natrium",             "g/Tag",   bedarf.natrium_g,       ist.natrium_g),
+        ("Kupfer",              "mg/Tag",  bedarf.kupfer_mg,       ist.kupfer_mg),
+        ("Zink",                "mg/Tag",  bedarf.zink_mg,         ist.zink_mg),
+        ("Mangan",              "mg/Tag",  bedarf.mangan_mg,       ist.mangan_mg),
+        ("Eisen",               "mg/Tag",  bedarf.eisen_mg,        ist.eisen_mg),
+        ("Selen",               "mg/Tag",  bedarf.selen_mg,        ist.selen_mg),
+        ("Vitamin A",           "IE/Tag",  bedarf.vit_a_ie,        ist.vit_a_ie),
+        ("Vitamin E",           "mg/Tag",  bedarf.vit_e_mg,        ist.vit_e_mg),
+        ("Vitamin B1 (Thiamin)","mg/Tag",  bedarf.vit_b1_mg,       ist.vit_b1_mg),
+        ("Biotin",              "µg/Tag",  bedarf.biotin_mcg,      ist.biotin_mcg),
+        ("NSC (Stärke+Zucker)", "% TS",    bedarf.nsc_max_pct,     ist.nsc_pct_von_ts),
     ]
 
-    row_colors = []
-    for i, (name, einheit, bed_val, ist_val) in enumerate(kennzahlen, 1):
+    row_colors_bed = []
+    row_colors_ist = []
+    row_colors_status = []
+    for name, einheit, bed_val, ist_val in kennzahlen:
         if bed_val is None:
             vergl_data.append([name, einheit, "–", f"{ist_val:.1f}", "–", "informativ"])
-            row_colors.append(GRAU)
+            row_colors_bed.append(None)
+            row_colors_ist.append(HELLGRUEN_BG)
+            row_colors_status.append(GRAU)
             continue
         diff = ist_val - bed_val
         diff_pct = (diff / bed_val * 100) if bed_val else 0.0
         pct_str = f"{diff_pct:+.0f} %"
-        # NSC: niedrig = gut
-        if name.startswith("NSC"):
-            status_str = "⚠ über Limit" if diff > 0 else "✓ OK"
-            row_colors.append(ROT if diff > 0 else GRUEN)
+        is_limit = name.startswith("NSC")
+        if is_limit:
+            ok = diff <= 0
+            status_str = "✓ OK" if ok else "⚠ über Limit"
         else:
-            status_str = "✓ gedeckt" if diff >= 0 else "⚠ Mangel"
-            row_colors.append(GRUEN if diff >= 0 else ROT)
+            ok = diff >= 0
+            status_str = "✓ gedeckt" if ok else "⚠ Mangel"
+        row_colors_bed.append(HELLBLAU_BG)
+        row_colors_ist.append(HELLGRUEN_BG)
+        row_colors_status.append(GRUEN if ok else ROT)
         vergl_data.append([
             name, einheit,
             f"{bed_val:.2f}", f"{ist_val:.2f}",
             pct_str, status_str
         ])
 
-    vergl_table = Table(vergl_data, colWidths=[4.5*cm, 2.2*cm, 2.5*cm, 2.5*cm, 2.5*cm, 3.8*cm])
+    vergl_table = Table(vergl_data, colWidths=[4.8*cm, 2*cm, 2.3*cm, 2.3*cm, 2.2*cm, 3.9*cm])
     ts = TableStyle([
         ("BACKGROUND",  (0,0), (-1,0), DUNKELBLAU),
         ("TEXTCOLOR",   (0,0), (-1,0), colors.white),
         ("FONTNAME",    (0,0), (-1,0), "Helvetica-Bold"),
-        ("GRID",        (0,0), (-1,-1), 0.5, colors.lightgrey),
+        ("GRID",        (0,0), (-1,-1), 0.4, colors.lightgrey),
         ("FONTSIZE",    (0,0), (-1,-1), 8),
         ("ALIGN",       (1,0), (-1,-1), "CENTER"),
+        ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, GRAU]),
+        ("TOPPADDING",  (0,0), (-1,-1), 2),
+        ("BOTTOMPADDING",(0,0), (-1,-1), 2),
     ])
-    for i, farbe in enumerate(row_colors, 1):
-        ts.add("BACKGROUND", (5, i), (5, i), farbe)
+    for i, (bc, ic, sc) in enumerate(
+            zip(row_colors_bed, row_colors_ist, row_colors_status), 1):
+        if bc:
+            ts.add("BACKGROUND", (2, i), (2, i), bc)
+        if ic:
+            ts.add("BACKGROUND", (3, i), (3, i), ic)
+        if sc:
+            ts.add("BACKGROUND", (5, i), (5, i), sc)
 
     vergl_table.setStyle(ts)
     story.append(vergl_table)
 
-    # Fußzeile
-    story.append(Spacer(1, 1*cm))
+    # ── Fußzeile ───────────────────────────────────────────────────────────
+    story.append(Spacer(1, 0.8*cm))
     story.append(Paragraph(
         "Berechnung nach GfE-Empfehlungen. Alle Angaben ohne Gewähr. "
         "Bitte mit Tierarzt oder Fütterungsberater absprechen.",

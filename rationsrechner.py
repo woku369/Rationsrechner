@@ -242,7 +242,7 @@ def heu_als_position(qualitaet: dict, menge_kg: float,
 
     return RationsPosition(
         futtermittel_id      = -qualitaet["id"],
-        name                 = f"Heu ({qualitaet['bezeichnung']})",
+        name                 = f"Heu (Qualität: {qualitaet['bezeichnung']})",
         menge_kg             = aufgenommen_kg,
         menge_verabreicht_kg = menge_kg,
         verlust_pct          = verlust_pct,
