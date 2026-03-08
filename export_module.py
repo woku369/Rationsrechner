@@ -116,9 +116,15 @@ def export_xlsx(pferd: dict, bedarf, ist, differenz,
         ("Eisen",          "mg/Tag",  bedarf.eisen_mg,           ist.eisen_mg,         True),
         ("Selen",          "mg/Tag",  bedarf.selen_mg,           ist.selen_mg,         True),
         ("Vitamin E",      "mg/Tag",  bedarf.vit_e_mg,           ist.vit_e_mg,         True),
+        ("NSC (Stärke+Zucker)", "% TS",  bedarf.nsc_max_pct,        ist.nsc_pct_von_ts,   False),
     ]
 
     for name, einheit, bed_val, ist_val, pos_gut in kennzahlen:
+        if bed_val is None:
+            row = schreibe_zeile(row, [
+                name, einheit, "–", f"{ist_val:.1f}", "–", "–", "informativ"
+            ], fill=neutral_fill)
+            continue
         diff_val = ist_val - bed_val
         diff_pct = (diff_val / bed_val * 100) if bed_val else 0.0
         fill = diff_fill(diff_val, pos_gut)
@@ -127,19 +133,6 @@ def export_xlsx(pferd: dict, bedarf, ist, differenz,
             f"{bed_val:.2f}", f"{ist_val:.2f}",
             f"{diff_val:+.2f}", f"{diff_pct:+.0f} %",
             status(diff_val, pos_gut)
-        ], fill=fill)
-
-    # NSC-Limitation
-    if bedarf.nsc_max_pct:
-        row += 1
-        diff_nsc = ist.nsc_pct_von_ts - bedarf.nsc_max_pct
-        fill = warn_fill if diff_nsc > 0 else ok_fill
-        diff_nsc_pct = (diff_nsc / bedarf.nsc_max_pct * 100) if bedarf.nsc_max_pct else 0.0
-        row = schreibe_zeile(row, [
-            "NSC (Stärke+Zucker)", "% TS",
-            f"max. {bedarf.nsc_max_pct:.0f}", f"{ist.nsc_pct_von_ts:.1f}",
-            f"{diff_nsc:+.1f}", f"{diff_nsc_pct:+.0f} %",
-            "⚠ ÜBERSCHRITTEN" if diff_nsc > 0 else "✓ OK"
         ], fill=fill)
 
     # Spaltenbreiten
@@ -239,20 +232,30 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         ("Eisen",         "mg/Tag",  bedarf.eisen_mg,        ist.eisen_mg),
         ("Selen",         "mg/Tag",  bedarf.selen_mg,        ist.selen_mg),
         ("Vitamin E",     "mg/Tag",  bedarf.vit_e_mg,        ist.vit_e_mg),
+        ("NSC (Stärke+Zucker)", "% TS", bedarf.nsc_max_pct,   ist.nsc_pct_von_ts),
     ]
 
     row_colors = []
     for i, (name, einheit, bed_val, ist_val) in enumerate(kennzahlen, 1):
+        if bed_val is None:
+            vergl_data.append([name, einheit, "–", f"{ist_val:.1f}", "–", "informativ"])
+            row_colors.append(GRAU)
+            continue
         diff = ist_val - bed_val
         diff_pct = (diff / bed_val * 100) if bed_val else 0.0
         pct_str = f"{diff_pct:+.0f} %"
-        status = "✓ gedeckt" if diff >= 0 else "⚠ Mangel"
+        # NSC: niedrig = gut
+        if name.startswith("NSC"):
+            status_str = "⚠ über Limit" if diff > 0 else "✓ OK"
+            row_colors.append(ROT if diff > 0 else GRUEN)
+        else:
+            status_str = "✓ gedeckt" if diff >= 0 else "⚠ Mangel"
+            row_colors.append(GRUEN if diff >= 0 else ROT)
         vergl_data.append([
             name, einheit,
             f"{bed_val:.2f}", f"{ist_val:.2f}",
-            pct_str, status
+            pct_str, status_str
         ])
-        row_colors.append(GRUEN if diff >= 0 else ROT)
 
     vergl_table = Table(vergl_data, colWidths=[4.5*cm, 2.2*cm, 2.5*cm, 2.5*cm, 2.5*cm, 3.8*cm])
     ts = TableStyle([
@@ -268,16 +271,6 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
 
     vergl_table.setStyle(ts)
     story.append(vergl_table)
-
-    # NSC-Hinweis
-    if bedarf.nsc_max_pct:
-        story.append(Spacer(1, 0.3*cm))
-        nsc_ist = ist.nsc_pct_von_ts
-        farbe = "red" if nsc_ist > bedarf.nsc_max_pct else "green"
-        story.append(Paragraph(
-            f'<font color="{farbe}"><b>NSC-Gehalt der Ration: {nsc_ist:.1f}% der TS '
-            f'(Limit: {bedarf.nsc_max_pct:.0f}%)</b></font>',
-            style_normal))
 
     # Fußzeile
     story.append(Spacer(1, 1*cm))
