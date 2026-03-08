@@ -1,4 +1,4 @@
-"""
+﻿"""
 Datenbankschicht - SQLite Schema und Datenzugriff
 Pferde-Rationsrechner
 """
@@ -110,6 +110,21 @@ def init_db():
                 WHERE name=? AND hersteller=?
             """, (ku, zn, mn, se, ly, me, name, hersteller))
 
+        # Migration: Duplikate bereinigen (z.B. Rapsöl: NULL-Hersteller-Bug)
+        # Behält jeweils den NEUESTEN Eintrag (MAX(id)), da spätere Einträge
+        # typischerweise vollständigere oder korrigierte Nährwerte enthalten.
+        conn.execute("""
+            DELETE FROM futtermittel
+            WHERE id NOT IN (
+                SELECT MAX(id)
+                FROM futtermittel
+                GROUP BY name, COALESCE(hersteller, '')
+            )
+            AND id NOT IN (SELECT futtermittel_id FROM rations_positionen)
+            AND id NOT IN (SELECT misch_fm_id      FROM mischfuttermittel_komponenten)
+            AND id NOT IN (SELECT komponente_fm_id FROM mischfuttermittel_komponenten)
+            AND id NOT IN (SELECT futtermittel_id  FROM variante_position)
+        """)
         # Testdatensätze bereinigen
         conn.execute("DELETE FROM futtermittel WHERE name LIKE '__TEST%'")
         _seed_stammdaten(conn)
@@ -528,17 +543,26 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
      Agrobs (bestehend): PRE ALPIN Wiesencobs, Wiesenflakes, Senior, AlpenGrün Müsli,
                          MYO Protein Flakes, Protein Light Flakes, Luzernecobs
      Agrobs (neu):       Aspero, Bio Wiesencobs, AlpenGrün Mash, compact,
-                         LeichtGenuss, AlpenHeu, Stroh, Luzerne+, Grünhafer
+                         LeichtGenuss, AlpenHeu, Stroh, Luzerne+, Grünhafer,
+                         Kraftpaket (Etikett 03/2026)
      St. Hippolyt:       Glyx-Mash (Platzhalter), WES Sensitive Bodyguard (Platzhalter),
                          MicroVital (Platzhalter), GlyxWiese Seniorfaser (Schätzwert)
      Rohstoffe:          Rapsöl
     """
 
-    def _exists(name: str, hersteller: str) -> bool:
-        row = conn.execute(
-            "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
-            (name, hersteller)
-        ).fetchone()
+    def _exists(name: str, hersteller) -> bool:
+        # Wichtig: SQLite-NULL kann nicht mit = verglichen werden (NULL=NULL → FALSE).
+        # Deshalb je nach Hersteller-Wert IS NULL oder = ? verwenden.
+        if hersteller is None:
+            row = conn.execute(
+                "SELECT id FROM futtermittel WHERE name=? AND hersteller IS NULL LIMIT 1",
+                (name,)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
+                (name, hersteller)
+            ).fetchone()
         return row is not None
 
     jetzt = datetime.now().isoformat()
@@ -814,6 +838,26 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
          None, None, None, None, None, None,
          None, None, None, None, None,
          "Herstellerangabe agrobs.de 07/2025"),
+
+        # ---- Kraftpaket ------------------------------------------------
+        # Ergänzungsfuttermittel für Pferde nach GMP+ FSA gesichert
+        # Zusammensetzung: Wiesengräser und -kräuter (warmluftgetrocknet, pelletiert),
+        #   ganze Maispflanze (warmluftgetrocknet, pelletiert),
+        #   Luzerne (warmluftgetrocknet, pelletiert)
+        # FM: RP 8,70 | RFett 2,20 | RF 21,10 | RA 7,40 | ME 8,00 MJ/kg
+        #     Stk 13,00 | Zuk 5,30 | Fruktan 1,60
+        #     Ca 0,60 | P 0,20 | Na 0,02
+        # Fütterungsempfehlung: 300–500 g je 100 kg KGW/Tag
+        #   Zum Aufluttern: 1,2 kg ersetzen ca. 1 kg Getreide
+        # HINWEIS: Stärke 14,77% TS → NSC 20,80% TS → NICHT für EMS/Cushing/PSSM!
+        # Quelle: Etikett (Charge 11126000051226, MHD 05.12.2026), 03/2026
+        ("Kraftpaket", "Agrobs", "Ergaenzungsfutter", "Pellets", 12.0,
+          9.09,  9.89, None, None,
+          2.50, 23.98, 14.77,  6.02, 20.80,
+          6.82,  2.27,  None,  0.23,  None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe Etikett Agrobs Kraftpaket, Charge 11126000051226, 03/2026"),
     ]
 
     for eintrag in agrobs_neu:

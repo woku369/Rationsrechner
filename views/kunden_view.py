@@ -5,7 +5,7 @@ from PyQt6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QDialog, QFormLayout,
     QLineEdit, QComboBox, QDoubleSpinBox, QSpinBox, QCheckBox,
     QGroupBox, QDialogButtonBox, QSplitter, QMessageBox,
-    QTextEdit, QScrollArea
+    QTextEdit, QScrollArea, QSlider
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
@@ -14,6 +14,19 @@ import database
 
 DIAGNOSEN_LISTE = ["EMS", "Cushing", "PSSM1", "PSSM2", "MIM",
                    "Hufrehe", "COPD"]
+
+
+def _bcs_beschreibung_kurz(wert: float) -> str:
+    if wert <= 0:   return ""
+    if wert < 2:    return "Sehr mager – lebensbedrohlich"
+    if wert < 3:    return "Mager – Muskelabbau, dringend handeln"
+    if wert < 4:    return "Leicht mager – Energiezufuhr erhöhen"
+    if wert <= 4.5: return "Mäßig – unteres Idealgewicht, beobachten"
+    if wert <= 5.5: return "Ideal – optimale Kondition"
+    if wert <= 6:   return "Leicht übergewichtig – Portionen kontrollieren"
+    if wert <= 7:   return "Übergewichtig – Gewichtsreduktion einleiten"
+    if wert <= 8:   return "Stark übergewichtig – Gesundheitsrisiko (EMS!)"
+    return "Fettleibig – dringende tierärztliche Abklärung"
 
 # Format: (Anzeigename, wählbar)
 # Nicht-wählbare Einträge werden als Gruppenüberschrift (deaktiviert) dargestellt
@@ -135,6 +148,27 @@ class PferdDialog(QDialog):
             "Stockmaß (Widerristhöhe) in cm – optional.\n"
             "Wird für die rassetypische Gewichtsbewertung verwendet.")
         form.addRow("Stockmaß (optional):", self.stockmass_spin)
+
+        # BCS – Body Condition Score nach Henneke (1–9)
+        bcs_lo = QHBoxLayout()
+        self.bcs_spin = QDoubleSpinBox()
+        self.bcs_spin.setRange(0, 9)
+        self.bcs_spin.setSingleStep(0.5)
+        self.bcs_spin.setDecimals(1)
+        self.bcs_spin.setSpecialValueText("– nicht bewertet –")
+        self.bcs_spin.setValue(self.pferd.get("bcs_wert") or 0.0)
+        self.bcs_spin.setFixedWidth(120)
+        bcs_lo.addWidget(self.bcs_spin)
+        self.bcs_text = QLabel(self._bcs_beschreibung(self.bcs_spin.value()))
+        self.bcs_text.setStyleSheet("font-size:11px; color:#555;")
+        bcs_lo.addWidget(self.bcs_text, stretch=1)
+        btn_bcs_rechner = QPushButton("Gebiete berechnen…")
+        btn_bcs_rechner.setFixedWidth(150)
+        btn_bcs_rechner.clicked.connect(self._oeffne_bcs_rechner)
+        bcs_lo.addWidget(btn_bcs_rechner)
+        form.addRow("BCS (1–9, Henneke):", bcs_lo)
+        self.bcs_spin.valueChanged.connect(
+            lambda v: self.bcs_text.setText(self._bcs_beschreibung(v)))
 
         self.alter_spin = QDoubleSpinBox()
         self.alter_spin.setRange(0, 40)
@@ -272,6 +306,7 @@ class PferdDialog(QDialog):
             "override_energie_mj":  self.override_energie_spin.value() if self.override_aktiv_check.isChecked() else None,
             "override_begruendung": self.override_begruendung_edit.text().strip() or None,
             "raufutter_min_kg":     self.raufutter_min_spin.value() or None,
+            "bcs_wert":             self.bcs_spin.value() or None,
         }
 
         if self.pferd.get("id"):
@@ -284,6 +319,94 @@ class PferdDialog(QDialog):
         """Aktiviert / deaktiviert die Override-Eingabefelder."""
         self.override_energie_spin.setEnabled(aktiv)
         self.override_begruendung_edit.setEnabled(aktiv)
+
+    @staticmethod
+    def _bcs_beschreibung(wert: float) -> str:
+        return _bcs_beschreibung_kurz(wert)
+
+    def _oeffne_bcs_rechner(self):
+        """Öffnet den Gebiete-Kalkulator und überträgt den Durchschnitt."""
+        dlg = _BcsRechnerDialog(self)
+        if dlg.exec() and dlg.ergebnis is not None:
+            self.bcs_spin.setValue(round(dlg.ergebnis * 2) / 2)   # auf 0.5 runden
+
+
+# ---------------------------------------------------------------------------
+# BCS-Gebiete-Kalkulator
+# ---------------------------------------------------------------------------
+
+_BCS_GEBIETE = [
+    ("Hals",                      "Fettablagerungen am Mähnenkamm tastbar?"),
+    ("Widerrist",                 "Fett über dem Widerrist spürbar?"),
+    ("Schulter",                  "Schulter/Schulterblatt mit Fett bedeckt?"),
+    ("Rippen",                    "Rippen: Sichtbarkeit und Fühlbarkeit"),
+    ("Lende / Kruppe",            "Fett über der Lendenwirbelsäule / Kruppe"),
+    ("Schweifansatz",             "Fett am Schweifansatz"),
+]
+
+class _BcsRechnerDialog(QDialog):
+    """Hilfs-Dialog: 6 Körperregionen je 1–3 Punkte → Durchschnitt = BCS."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("BCS berechnen – Körperkondition nach Henneke")
+        self.setMinimumWidth(480)
+        self.ergebnis = None
+        layout = QVBoxLayout(self)
+
+        info = QLabel(
+            "Bewerten Sie jede der 6 Körperregionen auf einer Skala von 1 (sehr mager) "
+            "bis 3 (stark verfettet). Der Durchschnitt ergibt den BCS auf der 1–9 Skala "
+            "(multipliziert mit 3).")
+        info.setWordWrap(True)
+        info.setStyleSheet("color:#555; font-size:10px;")
+        layout.addWidget(info)
+
+        self._spins = []
+        form = QFormLayout()
+        for name, tooltip in _BCS_GEBIETE:
+            spin = QDoubleSpinBox()
+            spin.setRange(1, 3)
+            spin.setSingleStep(0.5)
+            spin.setDecimals(1)
+            spin.setValue(2.0)
+            spin.setToolTip(tooltip)
+            spin.valueChanged.connect(self._aktualisiere)
+            self._spins.append(spin)
+
+            row_lo = QHBoxLayout()
+            row_lo.addWidget(spin)
+            lbl = QLabel(f"  {tooltip}")
+            lbl.setStyleSheet("color:#666; font-size:10px;")
+            row_lo.addWidget(lbl, stretch=1)
+            form.addRow(f"{name}:", row_lo)
+        layout.addLayout(form)
+
+        self.ergebnis_label = QLabel()
+        self.ergebnis_label.setStyleSheet(
+            "font-size:13px; font-weight:bold; padding:8px; "
+            "background:#EAF7EE; border-radius:4px;")
+        layout.addWidget(self.ergebnis_label)
+        self._aktualisiere()
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel)
+        buttons.accepted.connect(self._uebernehmen)
+        buttons.rejected.connect(self.reject)
+        layout.addWidget(buttons)
+
+    def _aktualisiere(self):
+        punkte = [s.value() for s in self._spins]
+        durchschnitt = sum(punkte) / len(punkte)
+        bcs = durchschnitt * 3.0          # 1–3 Skala → 1–9 Skala
+        bcs = round(bcs * 2) / 2          # auf 0.5 runden
+        self.ergebnis = bcs
+        beschr = _bcs_beschreibung_kurz(bcs)
+        self.ergebnis_label.setText(f"BCS = {bcs:.1f}  –  {beschr}")
+
+    def _uebernehmen(self):
+        self.accept()
 
 
 class KundenView(QWidget):

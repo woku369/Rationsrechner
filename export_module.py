@@ -201,7 +201,23 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
     diag_raw    = pferd.get("diagnosen") or ""
     diag_liste  = [d.strip() for d in diag_raw.split(",") if d.strip()]
     diag_txt    = ", ".join(diag_liste) if diag_liste else "keine"
-    bcs         = pferd.get("bcs") or pferd.get("bcs_wert") or "–"
+    bcs_raw     = pferd.get("bcs_wert") or pferd.get("bcs")
+    if bcs_raw and float(bcs_raw) > 0:
+        _bcs_beschr = {
+            (0, 2):   "sehr mager",
+            (2, 3):   "mager",
+            (3, 4):   "leicht mager",
+            (4, 4.6): "mäßig",
+            (4.5, 5.6): "ideal",
+            (5.5, 6.6): "leicht übergewichtig",
+            (6.5, 7.6): "übergewichtig",
+            (7.5, 9.1): "stark übergewichtig",
+        }
+        bcs_v = float(bcs_raw)
+        bcs_etik = next((v for (lo, hi), v in _bcs_beschr.items() if lo <= bcs_v < hi), "")
+        bcs = f"{bcs_v:.1f}  ({bcs_etik})" if bcs_etik else f"{bcs_v:.1f}"
+    else:
+        bcs = "–"
 
     # Körperindex
     if stockmass and stockmass >= 50:
