@@ -309,6 +309,7 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
     row_colors_bed = []
     row_colors_ist = []
     row_colors_status = []
+    mangel_vorhanden = False
     for name, einheit, bed_val, ist_val in kennzahlen:
         if bed_val is None:
             vergl_data.append([name, einheit, "–", f"{ist_val:.1f}", "–", "informativ"])
@@ -323,14 +324,21 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         if is_limit:
             ok = diff <= 0
             status_str = "✓ OK" if ok else "⚠ über Limit"
+            name_display = name
         else:
             ok = diff >= 0
-            status_str = "✓ gedeckt" if ok else "⚠ Mangel"
+            if ok:
+                status_str = "✓ gedeckt"
+                name_display = name
+            else:
+                status_str = "⚠ Mangel *"
+                name_display = name + " *"
+                mangel_vorhanden = True
         row_colors_bed.append(HELLBLAU_BG)
         row_colors_ist.append(HELLGRUEN_BG)
         row_colors_status.append(GRUEN if ok else ROT)
         vergl_data.append([
-            name, einheit,
+            name_display, einheit,
             f"{bed_val:.2f}", f"{ist_val:.2f}",
             pct_str, status_str
         ])
@@ -358,6 +366,15 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
 
     vergl_table.setStyle(ts)
     story.append(vergl_table)
+
+    # Fußnote Mängel
+    if mangel_vorhanden:
+        story.append(Spacer(1, 0.2*cm))
+        story.append(Paragraph(
+            "* Mängel können in der Regel durch gezielte Nahrungsergänzung (Supplementierung) "
+            "behoben werden – Auswahl und Dosierung bitte mit Tierarzt oder "
+            "Fütterungsberater abstimmen.",
+            style_klein))
 
     # ── Fußzeile ───────────────────────────────────────────────────────────
     story.append(Spacer(1, 0.8*cm))

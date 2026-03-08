@@ -395,9 +395,11 @@ class RationsView(QWidget):
         # Warnungen
         self.warn_label = QLabel("")
         self.warn_label.setWordWrap(True)
+        self.warn_label.setTextFormat(Qt.TextFormat.RichText)
         self.warn_label.setStyleSheet(
-            "color: #C0392B; font-weight: bold; background: #FDECEA; "
-            "padding: 8px; border-radius: 4px;")
+            "color: #7B2D00; background: #FDECEA; "
+            "padding: 10px 12px; border-radius: 4px; "
+            "border-left: 4px solid #E74C3C; font-size: 11px;")
         self.warn_label.setVisible(False)
         layout.addWidget(self.warn_label)
 
@@ -723,25 +725,15 @@ class RationsView(QWidget):
         # Vergleichstabelle aktualisieren
         self._befuelle_vergleich(bedarf, ist, diff)
 
-        # Warnungen
-        warnungen = []
-        if diff.ts_ueberschreitung_pct > 120:
-            warnungen.append(
-                f"⚠ Trockenmasse-Überversorgung: Ist {ist.trockenmasse_kg:.1f} kg TS/Tag "
-                f"= {diff.ts_ueberschreitung_pct:.0f}% des Bedarfs "
-                f"(empfohlen: {bedarf.trockenmasse_kg:.1f} kg) – "
-                f"Erhöhte Mineralwerte sind ein Mengenproblem, kein Überangebot!")
-        if diff.nsc_uebersteigt_limit:
-            warnungen.append(
-                f"⚠ NSC-Gehalt {ist.nsc_pct_von_ts:.1f}% überschreitet Limit "
-                f"{bedarf.nsc_max_pct:.0f}% der TS!")
-        if diff.staerke_uebersteigt_limit:
-            warnungen.append(
-                f"⚠ Stärke {ist.staerke_pct_von_ts:.1f}% überschreitet Limit "
-                f"{bedarf.stärke_max_pct:.0f}% der TS!")
-
-        if warnungen:
-            self.warn_label.setText("\n".join(warnungen))
+        # Warnungen + Steuerpunkt-Hinweise
+        hinweise = self._baue_steuerpunkt_hinweise(bedarf, ist, diff, positionen)
+        if hinweise:
+            html = (
+                "<style>p{margin:0 0 6px 0;}</style>"
+                + "<br>".join(hinweise)
+            )
+            self.warn_label.setText(html)
+            self.warn_label.setTextFormat(Qt.TextFormat.RichText)
             self.warn_label.setVisible(True)
         else:
             self.warn_label.setVisible(False)
@@ -751,6 +743,158 @@ class RationsView(QWidget):
         self._letztes_ist      = ist
         self._letzter_diff     = diff
         self._letzte_positionen= positionen
+
+    # ----------------------------------------------------------------
+    # Steuerpunkt-Analyse (Überschreitungen)
+    # ----------------------------------------------------------------
+
+    def _baue_steuerpunkt_hinweise(self, bedarf, ist, diff, positionen) -> list[str]:
+        """
+        Analysiert Über- und Unterversorgungen und gibt strukturierte HTML-Hinweise zurück.
+        Identifiziert den Hauptverursacher und berechnet eine konkrete Mengenempfehlung.
+        """
+        hinweise = []
+
+        def beitraege(fn):
+            """fn(pos, tm_kg) → float. Gibt sortierte Liste (name, beitrag, aufgen_kg, verabrcht_kg)."""
+            result = []
+            for pos in positionen:
+                tm = pos.menge_kg * (1 - pos.wassergehalt_pct / 100)
+                b = fn(pos, tm)
+                mv = pos.menge_verabreicht_kg if pos.menge_verabreicht_kg > 0 else pos.menge_kg
+                result.append((pos.name, b, pos.menge_kg, mv))
+            result.sort(key=lambda x: x[1], reverse=True)
+            return result
+
+        def empfehlung(top_name, top_b, top_aufgen, top_verabrcht, ist_wert, ziel):
+            """Berechnet konkrete Mengenempfehlung für den Top-Verursacher."""
+            if top_aufgen <= 0 or top_b <= 0:
+                return f"Menge von „{top_name}" reduzieren"
+            kg_reduz = (ist_wert - ziel) / (top_b / top_aufgen)
+            if top_verabrcht > top_aufgen:
+                kg_reduz *= top_verabrcht / top_aufgen
+            neue = max(0.1, top_verabrcht - kg_reduz)
+            return (f"„{top_name}" von {top_verabrcht:.1f} kg "
+                    f"auf ca. <b>{neue:.1f} kg/Tag</b> reduzieren")
+
+        def anteil_txt(b, gesamt):
+            if gesamt > 0:
+                return f"{b / gesamt * 100:.0f}%"
+            return "–"
+
+        # ── Energie ─────────────────────────────────────────────────
+        if bedarf.energie_mj > 0 and ist.energie_mj > bedarf.energie_mj * 1.15:
+            pct = (ist.energie_mj / bedarf.energie_mj - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.energie_mj_me)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Energie +{pct:.0f}%</b> "
+                f"({ist.energie_mj:.1f} MJ, Bedarf {bedarf.energie_mj:.1f} MJ/Tag)<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i> "
+                f"({anteil_txt(b, ist.energie_mj)} der Energiezufuhr)<br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.energie_mj, bedarf.energie_mj)}")
+
+        # ── Rohprotein ──────────────────────────────────────────────
+        if bedarf.rp_g > 0 and ist.rohprotein_g > bedarf.rp_g * 1.35:
+            pct = (ist.rohprotein_g / bedarf.rp_g - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.rohprotein_pct * 10)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Rohprotein +{pct:.0f}%</b> "
+                f"({ist.rohprotein_g:.0f} g, Bedarf {bedarf.rp_g:.0f} g/Tag)<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i> "
+                f"({anteil_txt(b, ist.rohprotein_g)} der Proteinzufuhr)<br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.rohprotein_g, bedarf.rp_g)}")
+
+        # ── Calcium ─────────────────────────────────────────────────
+        if bedarf.calcium_g > 0 and ist.calcium_g > bedarf.calcium_g * 2.0:
+            pct = (ist.calcium_g / bedarf.calcium_g - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.calcium_g)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Calcium +{pct:.0f}%</b> "
+                f"– kann Phosphor- und Magnesium-Aufnahme hemmen<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i> "
+                f"({anteil_txt(b, ist.calcium_g)} der Ca-Zufuhr)<br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.calcium_g, bedarf.calcium_g)}")
+
+        # ── Phosphor ────────────────────────────────────────────────
+        if bedarf.phosphor_g > 0 and ist.phosphor_g > bedarf.phosphor_g * 1.8:
+            pct = (ist.phosphor_g / bedarf.phosphor_g - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.phosphor_g)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Phosphor +{pct:.0f}%</b> "
+                f"– Kalzium-Phosphor-Verhältnis prüfen<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.phosphor_g, bedarf.phosphor_g)}")
+
+        # ── Selen ───────────────────────────────────────────────────
+        if bedarf.selen_mg > 0 and ist.selen_mg > bedarf.selen_mg * 1.5:
+            pct = (ist.selen_mg / bedarf.selen_mg - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.selen_mg)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Selen +{pct:.0f}%</b> "
+                f"– <b>Vorsicht:</b> enger therapeutischer Bereich, "
+                f"Toxizität möglich!<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.selen_mg, bedarf.selen_mg)}")
+
+        # ── Kupfer ──────────────────────────────────────────────────
+        if bedarf.kupfer_mg > 0 and ist.kupfer_mg > bedarf.kupfer_mg * 2.5:
+            pct = (ist.kupfer_mg / bedarf.kupfer_mg - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.kupfer_mg)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Kupfer +{pct:.0f}%</b> "
+                f"– kann bei empfindlichen Rassen akkumulieren<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.kupfer_mg, bedarf.kupfer_mg)}")
+
+        # ── Zink ────────────────────────────────────────────────────
+        if bedarf.zink_mg > 0 and ist.zink_mg > bedarf.zink_mg * 3.0:
+            pct = (ist.zink_mg / bedarf.zink_mg - 1) * 100
+            bs = beitraege(lambda p, tm: tm * p.zink_mg)
+            n, b, ma, mv = bs[0]
+            hinweise.append(
+                f"<b>⚠ Zink +{pct:.0f}%</b> "
+                f"– hohe Zinkmengen beeinflussen Kupfer-Absorption<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.zink_mg, bedarf.zink_mg)}")
+
+        # ── TS-Überschreitung (Interpretation) ──────────────────────
+        if diff.ts_ueberschreitung_pct > 120:
+            hinweise.append(
+                f"<b>ℹ Hohe Trockenmasse-Aufnahme "
+                f"({diff.ts_ueberschreitung_pct:.0f}% des Richtwerts)</b><br>"
+                f"&nbsp;&nbsp;Erhöhte Absolut-Werte bei Mineralstoffen können "
+                f"ein reines Mengenproblem sein – bitte Ca/P/Mg verhältnismäßig beurteilen.")
+
+        # ── NSC / Stärke ────────────────────────────────────────────
+        if diff.nsc_uebersteigt_limit:
+            bs = beitraege(lambda p, tm: tm * p.nsc_pct * 10)
+            n = bs[0][0] if bs else "–"
+            hinweise.append(
+                f"<b>⚠ NSC-Limit überschritten</b> "
+                f"({ist.nsc_pct_von_ts:.1f}% TS, Limit {bedarf.nsc_max_pct:.0f}%)<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
+                f"&nbsp;&nbsp;→ Zucker-/stärkereiche Futtermittel reduzieren oder ersetzen")
+
+        if diff.staerke_uebersteigt_limit:
+            bs = beitraege(lambda p, tm: tm * p.staerke_pct * 10)
+            n = bs[0][0] if bs else "–"
+            hinweise.append(
+                f"<b>⚠ Stärke-Limit überschritten</b> "
+                f"({ist.staerke_pct_von_ts:.1f}% TS, Limit {bedarf.stärke_max_pct:.0f}%)<br>"
+                f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
+                f"&nbsp;&nbsp;→ Stärkereiche Futtermittel (Getreide, Kraftfutter) reduzieren")
+
+        return hinweise
+
+    # ----------------------------------------------------------------
+    # Nährstoffvergleich befüllen
+    # ----------------------------------------------------------------
 
     def _befuelle_vergleich(self, bedarf, ist, diff):
         kennzahlen = [
