@@ -769,12 +769,12 @@ class RationsView(QWidget):
         def empfehlung(top_name, top_b, top_aufgen, top_verabrcht, ist_wert, ziel):
             """Berechnet konkrete Mengenempfehlung für den Top-Verursacher."""
             if top_aufgen <= 0 or top_b <= 0:
-                return f"Menge von „{top_name}" reduzieren"
+                return f'"{top_name}" reduzieren'
             kg_reduz = (ist_wert - ziel) / (top_b / top_aufgen)
             if top_verabrcht > top_aufgen:
                 kg_reduz *= top_verabrcht / top_aufgen
             neue = max(0.1, top_verabrcht - kg_reduz)
-            return (f"„{top_name}" von {top_verabrcht:.1f} kg "
+            return (f'"{top_name}" von {top_verabrcht:.1f} kg '
                     f"auf ca. <b>{neue:.1f} kg/Tag</b> reduzieren")
 
         def anteil_txt(b, gesamt):
