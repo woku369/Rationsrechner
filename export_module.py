@@ -160,8 +160,8 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         raise RuntimeError("reportlab ist nicht installiert.")
 
     doc = SimpleDocTemplate(ziel_pfad, pagesize=A4,
-                            leftMargin=2*cm, rightMargin=2*cm,
-                            topMargin=2*cm, bottomMargin=2*cm)
+                            leftMargin=1.5*cm, rightMargin=1.5*cm,
+                            topMargin=1.5*cm, bottomMargin=1.5*cm)
     styles = getSampleStyleSheet()
     story = []
 
@@ -176,12 +176,13 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
     MITTELGRAU  = colors.HexColor("#CCCCCC")
 
     style_title  = ParagraphStyle("title", parent=styles["Title"],
-                                  textColor=DUNKELBLAU, fontSize=16)
+                                  textColor=DUNKELBLAU, fontSize=13, spaceAfter=2)
     style_h2     = ParagraphStyle("h2", parent=styles["Heading2"],
-                                  textColor=DUNKELBLAU, spaceAfter=4)
+                                  textColor=DUNKELBLAU, fontSize=10,
+                                  spaceBefore=4, spaceAfter=2)
     style_normal = styles["Normal"]
     style_klein  = ParagraphStyle("klein", parent=styles["Normal"],
-                                  fontSize=8, textColor=colors.grey)
+                                  fontSize=7.5, textColor=colors.grey)
 
     # ── Kopfzeile ──────────────────────────────────────────────────────────
     story.append(Paragraph("Pferde-Rationsauswertung", style_title))
@@ -189,7 +190,7 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         f"Erstellt am {datetime.now().strftime('%d.%m.%Y %H:%M')} &nbsp;|&nbsp; "
         f"Pferd: <b>{pferd.get('name','')}</b>",
         style_normal))
-    story.append(Spacer(1, 0.4*cm))
+    story.append(Spacer(1, 0.2*cm))
 
     # ── Pferdedaten-Kasten ─────────────────────────────────────────────────
     story.append(Paragraph("Pferdeinfo", style_h2))
@@ -223,21 +224,21 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         ("FONTSIZE",      (0,0), (-1,-1), 9),
         ("ROWBACKGROUNDS",(0,0), (-1,-1), [colors.white, GRAU]),
         ("GRID",          (0,0), (-1,-1), 0.3, MITTELGRAU),
-        ("TOPPADDING",    (0,0), (-1,-1), 3),
-        ("BOTTOMPADDING", (0,0), (-1,-1), 3),
+        ("TOPPADDING",    (0,0), (-1,-1), 2),
+        ("BOTTOMPADDING", (0,0), (-1,-1), 2),
         ("LEFTPADDING",   (0,0), (-1,-1), 5),
     ]))
     story.append(pinfo_table)
-    story.append(Spacer(1, 0.5*cm))
+    story.append(Spacer(1, 0.25*cm))
 
     # ── Futterration ───────────────────────────────────────────────────────
     story.append(Paragraph("Futterration (pro Tag)", style_h2))
     pos_header = ["Futtermittel",
-                  "Verabreicht\n(kg FM)",
-                  "Aufgenommen\n(kg FM)",
-                  "TS\n(kg)",
-                  "Energie\n(MJ ME)",
-                  "RP\n(g)"]
+                  "Verabreicht (kg)",
+                  "Aufgenommen (kg)",
+                  "TS (kg)",
+                  "Energie (MJ)",
+                  "RP (g)"]
     pos_data = [pos_header]
     for pos in positionen:
         tm = pos.menge_kg * (1 - pos.wassergehalt_pct / 100)
@@ -268,16 +269,18 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         ("FONTSIZE",       (0,0), (-1,-1), 8),
         ("ALIGN",          (1,0), (-1,-1), "CENTER"),
         ("VALIGN",         (0,0), (-1,-1), "MIDDLE"),
+        ("TOPPADDING",     (0,0), (-1,-1), 1.5),
+        ("BOTTOMPADDING",  (0,0), (-1,-1), 1.5),
     ]))
     story.append(pos_table)
 
     # Legende
-    story.append(Spacer(1, 0.15*cm))
+    story.append(Spacer(1, 0.1*cm))
     story.append(Paragraph(
         "FM = Frischmasse (wie vorgelegt)  ·  TS = Trockenmasse (Wassergehalt abgezogen)  ·  "
         "RP = Rohprotein  ·  MJ ME = Megajoule umsetzbare Energie",
         style_klein))
-    story.append(Spacer(1, 0.5*cm))
+    story.append(Spacer(1, 0.2*cm))
 
     # ── Nährstoffvergleich ─────────────────────────────────────────────────
     story.append(Paragraph("Nährstoffvergleich: Bedarf vs. Ist", style_h2))
@@ -351,8 +354,8 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         ("FONTSIZE",    (0,0), (-1,-1), 8),
         ("ALIGN",       (1,0), (-1,-1), "CENTER"),
         ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, GRAU]),
-        ("TOPPADDING",  (0,0), (-1,-1), 2),
-        ("BOTTOMPADDING",(0,0), (-1,-1), 2),
+        ("TOPPADDING",  (0,0), (-1,-1), 1.5),
+        ("BOTTOMPADDING",(0,0), (-1,-1), 1.5),
     ])
     for i, (bc, ic, sc) in enumerate(
             zip(row_colors_bed, row_colors_ist, row_colors_status), 1):
@@ -368,7 +371,7 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
 
     # Fußnote Mängel
     if mangel_vorhanden:
-        story.append(Spacer(1, 0.2*cm))
+        story.append(Spacer(1, 0.1*cm))
         story.append(Paragraph(
             "* Mängel können in der Regel durch gezielte Nahrungsergänzung (Supplementierung) "
             "behoben werden – Auswahl und Dosierung bitte mit Tierarzt oder "
@@ -376,7 +379,7 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
             style_klein))
 
     # ── Fußzeile ───────────────────────────────────────────────────────────
-    story.append(Spacer(1, 0.8*cm))
+    story.append(Spacer(1, 0.3*cm))
     story.append(Paragraph(
         "Berechnung nach GfE-Empfehlungen. Alle Angaben ohne Gewähr. "
         "Bitte mit Tierarzt oder Fütterungsberater absprechen.",
