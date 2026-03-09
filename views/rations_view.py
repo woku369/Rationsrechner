@@ -187,13 +187,6 @@ class RationsView(QWidget):
         self.stockmass_label.setVisible(False)
         layout.addWidget(self.stockmass_label)
 
-        # ── BCS-Anzeige (erscheint wenn BCS hinterlegt) ──
-        self.bcs_label = QLabel("")
-        self.bcs_label.setWordWrap(True)
-        self.bcs_label.setContentsMargins(8, 4, 8, 4)
-        self.bcs_label.setVisible(False)
-        layout.addWidget(self.bcs_label)
-
         # ── Haupt-Splitter ──
         splitter = QSplitter(Qt.Orientation.Horizontal)
 
@@ -479,28 +472,6 @@ class RationsView(QWidget):
                 self.stockmass_label.setVisible(True)
             else:
                 self.stockmass_label.setVisible(False)
-            # BCS-Anzeige
-            bcs = p.get("bcs_wert") or 0
-            if bcs and bcs > 0:
-                from views.kunden_view import _bcs_beschreibung_kurz
-                beschr = _bcs_beschreibung_kurz(bcs)
-                if bcs < 4:
-                    bcs_farbe, bcs_icon = "#FDECEA", "🟥"
-                elif bcs <= 5.5:
-                    bcs_farbe, bcs_icon = "#EAF7EE", "🟩"
-                elif bcs <= 6.5:
-                    bcs_farbe, bcs_icon = "#FFF9E6", "🟨"
-                else:
-                    bcs_farbe, bcs_icon = "#FDECEA", "🟥"
-                self.bcs_label.setText(
-                    f"{bcs_icon} BCS {bcs:.1f} / 9  |  {beschr}  "
-                    f"<span style='color:#666;font-size:10px;'>"
-                    f"(Henneke-Skala 1–9 – Ideal: 4.5–5.5)</span>")
-                self.bcs_label.setStyleSheet(
-                    f"background:{bcs_farbe}; padding:4px 8px; border-radius:4px; font-size:11px;")
-                self.bcs_label.setVisible(True)
-            else:
-                self.bcs_label.setVisible(False)
             self._lade_schema_fuer_pferd(pid)
             self._berechne()
 
@@ -918,36 +889,6 @@ class RationsView(QWidget):
                 f"({ist.staerke_pct_von_ts:.1f}% TS, Limit {bedarf.stärke_max_pct:.0f}%)<br>"
                 f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
                 f"&nbsp;&nbsp;→ Stärkereiche Futtermittel (Getreide, Kraftfutter) reduzieren")
-
-        # ── BCS-Hinweise ────────────────────────────────────────────
-        bcs = (self._aktuelles_pferd or {}).get("bcs_wert") or 0
-        diag_namen = [d.strip().lower()
-                      for d in ((self._aktuelles_pferd or {}).get("diagnosen") or "").split(",")
-                      if d.strip()]
-        if bcs and bcs > 0:
-            if bcs < 3.5:
-                hinweise.append(
-                    f"<b>🔴 BCS {bcs:.1f} – deutlich unter Idealgewicht</b><br>"
-                    f"&nbsp;&nbsp;Energieversorgung kritisch prüfen – schrittweise Erhöhung "
-                    f"der Energiezufuhr (bes. Fett und verdauliche Faser, kein Zucker-Schock)")
-            elif bcs < 4.5:
-                hinweise.append(
-                    f"<b>🟡 BCS {bcs:.1f} – leicht mager</b><br>"
-                    f"&nbsp;&nbsp;Energiezufuhr kontrollieren und ggf. erhöhen – "
-                    f"Raufutter-Qualität und Menge überprüfen")
-            elif bcs > 7:
-                ems = any(d in ("ems", "cushing") for d in diag_namen)
-                hinweise.append(
-                    f"<b>🔴 BCS {bcs:.1f} – stark übergewichtig</b>"
-                    + (" – <b>EMS/Cushing-Risiko erhöht!</b>" if ems else "") + "<br>"
-                    f"&nbsp;&nbsp;Energiezufuhr deutlich reduzieren (Heu einschränken, "
-                    f"kein Kraftfutter) – Bewegung erhöhen – Tierarzt einbeziehen")
-            elif bcs > 6:
-                ems = any(d in ("ems", "cushing") for d in diag_namen)
-                hinweise.append(
-                    f"<b>🟡 BCS {bcs:.1f} – übergewichtig</b>"
-                    + (" – EMS/Cushing im Blick behalten" if ems else "") + "<br>"
-                    f"&nbsp;&nbsp;Energiebilanz prüfen – Raufuttermenge und -qualität reduzieren")
 
         return hinweise
 
