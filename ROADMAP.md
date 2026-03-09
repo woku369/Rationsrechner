@@ -344,10 +344,72 @@ Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
 
 ---
 
-### 4.6 Cloud-Sync / Backup
+### 4.6 Zentrale Datenhaltung — PostgreSQL auf NAS via Tailscale
 
-- [ ] Konfigurierbarer Backup-Pfad (OneDrive, NAS, USB)
-- [ ] Automatisches tägliches Backup beim Programmstart
+> **Entscheidung (März 2026):** Statt lokaler SQLite-Kopie pro Rechner wird eine
+> **PostgreSQL-Datenbank auf dem NAS** (`100.121.103.107`) betrieben.
+> Alle EXE-Instanzen verbinden sich über das LAN oder das bereits vorhandene
+> **Tailscale-VPN** direkt damit. Futtermitteldatenbank, Pferdedaten, Rationen und
+> Supplemente sind so auf allen Rechnern immer synchron.
+>
+> Vollständige Dokumentation: [SYNC_NAS_TAILSCALE.md](SYNC_NAS_TAILSCALE.md)
+
+#### Architekturüberblick
+
+```
+ PC Büro / PC Stall / Laptop unterwegs
+      │                    │
+      └──── Tailscale ─────┘
+                  │
+           NAS :5432
+        PostgreSQL 16
+        DB: rationsrechner
+```
+
+#### Umsetzungsschritte
+
+- [ ] **PostgreSQL 16 auf NAS** als Docker-Container einrichten (QNAP/Synology Container Station)
+- [ ] **Tailscale auf NAS** aktivieren (Synology Package Center oder Docker-Container)
+- [ ] **pg_hba.conf** anpassen, Firewall Port 5432 nur intern/Tailscale öffnen
+- [ ] **`psycopg2-binary>=2.9.9`** in `requirements.txt` + venv aufnehmen
+- [ ] **`database.py` Dual-Mode** umbauen: liest `config.ini` → `mode = sqlite` (Entwicklung) oder `mode = postgres` (Produktion); `get_connection()` bleibt nach außen identisch — kein Eingriff in Views nötig
+- [ ] **SQL-Syntax portieren**: `?` → `%s`, `AUTOINCREMENT` → `SERIAL`, `datetime('now')` → `NOW()`, `cursor.lastrowid` → `RETURNING id`
+- [ ] **`init_db()`** für PostgreSQL-DDL duplizieren (SERIAL, FLOAT8, BOOLEAN)
+- [ ] **`migrate_sqlite_to_postgres.py`** schreiben + ausführen (einmalige Datenübernahme vom Bestandssystem)
+- [ ] **`config.ini`** als Vorlage neben die EXE legen (enthält Host, Port, User, Password)
+- [ ] **Fehler-Dialog** bei fehlgeschlagener Verbindung: Hinweis auf Tailscale + NAS-Status
+- [ ] **Automatisches Backup** via `pg_dump` täglich per Windows-Aufgabenplanung
+
+#### `config.ini` (Vorlage neben der EXE)
+
+```ini
+[database]
+mode = postgres
+
+[postgres]
+host             = 100.121.103.107
+port             = 5432
+dbname           = rationsrechner
+user             = rationsrechner_user
+password         = BITTE_AENDERN
+connect_timeout  = 5
+```
+
+#### Wichtige SQL-Unterschiede kurz gefasst
+
+| Konstrukt | SQLite | PostgreSQL |
+|---|---|---|
+| Auto-PK | `INTEGER PRIMARY KEY AUTOINCREMENT` | `SERIAL PRIMARY KEY` |
+| Platzhalter | `?` | `%s` |
+| Datum/Zeit | `datetime('now')` | `NOW()` |
+| Letzte Insert-ID | `cursor.lastrowid` | `RETURNING id` |
+| Case-insensitive LIKE | `LIKE` + `COLLATE` | `ILIKE` |
+
+#### PyInstaller-Anpassung
+
+- Bundled SQLite-Datei (`rationsrechner.db`) aus `.spec` entfernen
+- `psycopg2` als `hiddenimport` hinzufügen
+- `config.ini` liegt separat neben der EXE — nicht in die EXE eingebettet
 
 ---
 
@@ -366,7 +428,8 @@ Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
 |---|---|
 | GUI | PyQt6 (Qt 6.x) |
 | Berechnung | Python 3.13, reine stdlib + eigene Module |
-| Datenbank | SQLite 3 (via `sqlite3` stdlib) |
+| Datenbank (Entwicklung) | SQLite 3 (via `sqlite3` stdlib) |
+| Datenbank (Produktion) | PostgreSQL 16 auf NAS via Tailscale (`psycopg2-binary`) |
 | Export | `openpyxl` (XLSX), `reportlab` (PDF) |
 | Packaging | PyInstaller 6.x |
 | Versionskontrolle | Git / GitHub |
