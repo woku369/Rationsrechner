@@ -1,7 +1,7 @@
 # Zentrale Datenhaltung — PostgreSQL auf NAS via Tailscale
 
 > Stand: März 2026  
-> Betrifft: Futtermitteldatenbank, Pferdedaten, Rationen, Supplemente — alle persistenten Daten
+> Betrifft: Futtermitteldatenbank, Pferdedaten, Rationen, Supplemente, Export-Archiv — alle persistenten Daten
 
 ---
 
@@ -473,20 +473,158 @@ forfiles /P "\\100.121.103.107\Gurktaler Daten\Backups" /M "rationsrechner_*.pgd
 
 ---
 
+## Export-Archiv auf dem NAS-Share
+
+Exportierte PDF- und XLSX-Dateien werden **nicht** als BLOB in PostgreSQL gespeichert
+(schlechte Handhabbarkeit, erhöhter DB-Overhead), sondern direkt in einen
+**Archivordner auf dem NAS-Netzwerklaufwerk** geschrieben.  
+Zusätzlich wird in der zentralen Datenbank ein Metadatensatz angelegt — für
+Chronologie, Suche und Verlinkung zum Pferd/Kunden.
+
+### Ordnerstruktur auf dem NAS
+
+```
+\\100.121.103.107\Gurktaler Daten\Rationsrechner_Exporte\
+    2026\
+        2026-03-09_Muster_Bella_Ration.pdf
+        2026-03-09_Muster_Bella_Ration.xlsx
+        2026-03-15_Gruber_Max_Optimierung_Var1-3.pdf
+    2025\
+        ...
+```
+
+Jahrgangsunterordner werden automatisch angelegt.
+
+### `config.ini` — Erweiterung
+
+```ini
+[export]
+; Zentraler Archivpfad (UNC-Pfad auf NAS oder lokaler Pfad).
+; Leer lassen = Benutzer wählt Pfad manuell wie bisher (kein DB-Eintrag).
+archiv_pfad = \\100.121.103.107\Gurktaler Daten\Rationsrechner_Exporte
+; Platzhalter: {datum}, {kunde}, {pferd}, {typ} — werden automatisch befüllt.
+dateiname_vorlage = {datum}_{kunde}_{pferd}_{typ}
+```
+
+### Neue DB-Tabelle `exporte`
+
+```sql
+CREATE TABLE IF NOT EXISTS exporte (
+    id              SERIAL PRIMARY KEY,
+    pferd_id        INTEGER REFERENCES pferde(id) ON DELETE SET NULL,
+    ration_id       INTEGER REFERENCES rationen(id) ON DELETE SET NULL,
+    typ             TEXT NOT NULL,
+        -- 'pdf_ration' | 'xlsx_ration' | 'pdf_optimierung'
+        -- 'xlsx_optimierung' | 'pdf_erhebungsblatt'
+    dateiname       TEXT NOT NULL,
+    pfad            TEXT NOT NULL,   -- vollständiger Pfad inkl. Dateiname
+    erstellt_am     TIMESTAMP DEFAULT NOW(),
+    erstellt_von_pc TEXT             -- socket.gethostname()
+);
+```
+
+### Namenskonvention
+
+```
+{JJJJ-MM-TT}_{Kundenname}_{Pferdname}_{Typ}.{ext}
+
+Beispiele:
+  2026-03-09_Muster_Bella_Ration.pdf
+  2026-03-09_Muster_Bella_Ration.xlsx
+  2026-03-15_Gruber_Max_Optimierung_Var1-3.pdf
+```
+
+Sonderzeichen in Namen werden durch `_` ersetzt, Umlaute transliteriert (ä→ae usw.).
+
+### Codeänderung `views/rations_view.py` — `_exportieren()` (Skizze)
+
+```python
+def _exportieren(self, format: str):
+    ...
+    archiv_pfad = _CONFIG.get("export", "archiv_pfad", fallback="").strip()
+    if archiv_pfad:
+        # Automatischer Pfad im NAS-Archiv
+        datum    = datetime.now().strftime("%Y-%m-%d")
+        kunde    = _sanitize(self._aktuelles_pferd.get("kunde_name", "Unbekannt"))
+        pferd    = _sanitize(self._aktuelles_pferd.get("name", "Pferd"))
+        vorlage  = _CONFIG.get("export", "dateiname_vorlage",
+                               fallback="{datum}_{kunde}_{pferd}_{typ}")
+        dateiname = vorlage.format(datum=datum, kunde=kunde, pferd=pferd, typ=format)
+        # Jahrgangsordner anlegen
+        zielordner = Path(archiv_pfad) / str(datetime.now().year)
+        zielordner.mkdir(parents=True, exist_ok=True)
+        ziel_pfad = str(zielordner / f"{dateiname}.{format}")
+    else:
+        ziel_pfad, _ = QFileDialog.getSaveFileName(self, f"{format.upper()} speichern", "", ...)
+        if not ziel_pfad:
+            return
+
+    try:
+        _export_funktion(ziel_pfad)          # export_pdf / export_xlsx
+        from database import registriere_export
+        registriere_export(
+            pferd_id  = self._aktuelles_pferd["id"],
+            ration_id = self._aktuelle_ration_id,
+            typ       = format,
+            pfad      = ziel_pfad,
+        )
+        QMessageBox.information(self, "Erfolg", f"Gespeichert:\n{ziel_pfad}")
+    except OSError:
+        # NAS nicht erreichbar → Fallback: lokal in APPDATA speichern
+        fallback = Path(os.environ.get("APPDATA","")) / "Rationsrechner" / "Exporte"
+        fallback.mkdir(parents=True, exist_ok=True)
+        lokaler_pfad = fallback / Path(ziel_pfad).name
+        _export_funktion(str(lokaler_pfad))
+        QMessageBox.warning(self, "NAS nicht erreichbar",
+            f"NAS-Archivpfad nicht erreichbar.\nLokal gespeichert:\n{lokaler_pfad}")
+```
+
+### Hilfsfunktion `registriere_export()` in `database.py`
+
+```python
+import socket
+
+def registriere_export(pferd_id: int | None, ration_id: int | None,
+                       typ: str, pfad: str) -> int:
+    """Schreibt einen Metadatensatz in die exporte-Tabelle."""
+    with get_connection() as conn:
+        cur = conn.cursor()
+        cur.execute(
+            """INSERT INTO exporte
+               (pferd_id, ration_id, typ, dateiname, pfad, erstellt_von_pc)
+               VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+            (pferd_id, ration_id, typ,
+             Path(pfad).name, pfad, socket.gethostname())
+        )
+        return cur.fetchone()[0]
+```
+
+### Fallback-Verhalten
+
+| Situation | Verhalten |
+|---|---|
+| NAS erreichbar, `archiv_pfad` gesetzt | Datei → NAS-Archivordner + DB-Metadatensatz |
+| NAS nicht erreichbar (`OSError`) | Datei → `%APPDATA%\Rationsrechner\Exporte\` + Warndialog |
+| `archiv_pfad` leer | `QFileDialog` wie bisher — kein DB-Eintrag |
+
+---
+
 ## Umsetzungsreihenfolge (empfohlen)
 
 ```
-[ ] 1. PostgreSQL-Container auf NAS starten + testen (psql-Verbindungstest)
-[ ] 2. Tailscale auf NAS einrichten + Tailscale-IP notieren
-[ ] 3. pg_hba.conf anpassen, Firewall NAS: Port 5432 nur intern/Tailscale
-[ ] 4. psycopg2-binary in requirements.txt + venv installieren
-[ ] 5. database.py auf Dual-Mode umbauen (SQLite bleibt als Fallback)
-[ ] 6. SQL-Statements in database.py auf PostgreSQL-Syntax portieren
-[ ] 7. init_db() für PostgreSQL-Tabellen-DDL erweitern (SERIAL statt AUTOINCREMENT usw.)
-[ ] 8. Lokalen Test: config.ini auf "mode = postgres" setzen, App starten
-[ ] 9. migrate_sqlite_to_postgres.py ausführen (Bestandsdaten übernehmen)
+[ ] 1.  PostgreSQL-Container auf NAS starten + testen (psql-Verbindungstest)
+[ ] 2.  Tailscale auf NAS einrichten + Tailscale-IP notieren
+[ ] 3.  pg_hba.conf anpassen, Firewall NAS: Port 5432 nur intern/Tailscale
+[ ] 4.  psycopg2-binary in requirements.txt + venv installieren
+[ ] 5.  database.py auf Dual-Mode umbauen (SQLite bleibt als Fallback)
+[ ] 6.  SQL-Statements in database.py auf PostgreSQL-Syntax portieren
+[ ] 7.  init_db() für PostgreSQL-Tabellen-DDL erweitern (SERIAL statt AUTOINCREMENT usw.)
+[ ] 8.  Lokalen Test: config.ini auf "mode = postgres" setzen, App starten
+[ ] 9.  migrate_sqlite_to_postgres.py ausführen (Bestandsdaten übernehmen)
 [ ] 10. Auf allen Produktiv-PCs config.ini ausrollen
 [ ] 11. Backup-Skript einrichten (Aufgabenplanung Windows oder Cron auf NAS)
+[ ] 12. Export-Archiv: Ordner auf NAS anlegen, config.ini [export]-Sektion befüllen,
+        exporte-Tabelle erstellen, _exportieren() + registriere_export() implementieren
 ```
 
 ---

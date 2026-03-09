@@ -379,6 +379,7 @@ Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
 - [ ] **`config.ini`** als Vorlage neben die EXE legen (enthält Host, Port, User, Password)
 - [ ] **Fehler-Dialog** bei fehlgeschlagener Verbindung: Hinweis auf Tailscale + NAS-Status
 - [ ] **Automatisches Backup** via `pg_dump` täglich per Windows-Aufgabenplanung
+- [ ] **Export-Archiv auf dem NAS-Share** — PDF/XLSX automatisch nach `Rationsrechner_Exporte\{Jahr}\` schreiben + Metadaten in neuer `exporte`-Tabelle (Chronologie, Verlinkung Pferd/Ration, PC-Hostname); Fallback auf `%APPDATA%` wenn NAS nicht erreichbar
 
 #### `config.ini` (Vorlage neben der EXE)
 
