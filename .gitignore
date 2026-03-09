@@ -40,3 +40,6 @@ Desktop.ini
 *.db
 *.sqlite
 *.sqlite3
+
+# Lokale Konfiguration (enth\u00e4lt DB-Passwort — niemals einchecken!)
+config.ini
