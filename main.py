@@ -5,6 +5,8 @@ Hauptanwendung - PyQt6
 
 import sys
 import os
+import logging
+from pathlib import Path
 
 # Arbeitsverzeichnis auf lokales Laufwerk setzen
 # (Python 3.13 + PyQt6 haben Probleme wenn CWD ein UNC-Netzwerkpfad ist)
@@ -318,7 +320,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(erh_btn)
 
         # Versions-Info
-        version_label = QLabel("v1.0 | GfE-Standard")
+        version_label = QLabel("v0.5 | GfE-Standard")
         version_label.setStyleSheet("color: #5A7499; font-size: 10px; padding: 10px 20px;")
         layout.addWidget(version_label)
 
@@ -370,7 +372,23 @@ class MainWindow(QMainWindow):
 # Startpunkt
 # ---------------------------------------------------------------------------
 
+def _setup_logging():
+    log_dir = Path(os.environ.get("APPDATA", "")) / "Rationsrechner"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "error.log"
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.FileHandler(log_file, encoding="utf-8"),
+            logging.StreamHandler(),
+        ]
+    )
+    logging.getLogger(__name__).info("Rationsrechner gestartet")
+
+
 def main():
+    _setup_logging()
     # Datenbank initialisieren
     database.init_db()
 
@@ -400,8 +418,12 @@ def main():
     font = QFont("Segoe UI", 10)
     app.setFont(font)
 
-    window = MainWindow()
-    window.show()
+    try:
+        window = MainWindow()
+        window.show()
+    except Exception:
+        logging.getLogger(__name__).exception("Fataler Fehler beim Start")
+        raise
 
     sys.exit(app.exec())
 

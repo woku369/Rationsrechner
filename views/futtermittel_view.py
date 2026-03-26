@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QScrollArea, QSplitter, QTabWidget
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QFont, QColor
+from PyQt6.QtGui import QFont, QColor, QBrush
 import database
 
 KATEGORIEN = ["Raufutter", "Kraftfutter", "Ergaenzungsfutter",
@@ -212,18 +212,40 @@ class FuttermittelDialog(QDialog):
 
     def _ocr_fertig(self, daten: dict):
         erkannt = 0
+
+        # Wassergehalt für TS-Umrechnung ermitteln (Etikett = FM-Basis ÷ (1 - W/100))
+        wasser = self.wasser_spin.value() or 12.0
+        ts_faktor = 1.0 / (1.0 - wasser / 100.0)  # z.B. 12% → ÷ 0,88 = × 1,1364
+
+        ts_felder = {
+            "rohprotein_pct", "rohfett_pct", "rohfaser_pct",
+            "staerke_pct", "zucker_pct",
+            "calcium_g", "phosphor_g", "magnesium_g", "natrium_g", "kalium_g",
+            "lysin_g", "methionin_g",
+            "eisen_mg", "kupfer_mg", "zink_mg", "mangan_mg", "selen_mg", "jod_mg",
+            "vit_a_ie", "vit_d_ie", "vit_e_mg", "vit_b1_mg", "biotin_mcg",
+        }
+
         for key, wert in daten.items():
             if key == "ocr_rohtext":
                 continue
             if key in self.f:
                 try:
-                    self.f[key].setValue(float(wert))
+                    val = float(wert)
+                    # FM → TS konvertieren (Energie direkt übernehmen, da MJ/kg FM schon
+                    # auf ME-Basis angegeben; alle anderen Felder umrechnen)
+                    if key in ts_felder:
+                        val = round(val * ts_faktor, 3)
+                    self.f[key].setValue(val)
                     erkannt += 1
                 except (ValueError, TypeError):
                     pass
 
         if erkannt > 0:
-            self.ocr_status.setText(f"✓ {erkannt} Nährwerte erkannt. Bitte prüfen und ggf. korrigieren.")
+            self.ocr_status.setText(
+                f"✓ {erkannt} Nährwerte erkannt und auf TS-Basis umgerechnet "
+                f"(÷ {1 - wasser/100:.2f}, {wasser:.0f}% Wasser). Bitte prüfen!"
+            )
             self.ocr_status.setStyleSheet("color: green;")
         else:
             self.ocr_status.setText("⚠ Keine Nährwerte erkannt. Bitte manuell eingeben.")
@@ -666,6 +688,12 @@ class FuttermittelView(QWidget):
             name_text = ("⚗ " if ist_misch else "") + fm["name"]
             name_item = QTableWidgetItem(name_text)
             name_item.setData(Qt.ItemDataRole.UserRole, fm)  # fm-Daten an Zeile binden
+            # Unvollständige Analyse mit gelbem Hintergrund markieren
+            if not fm.get("analyse_vollstaendig") and not database.ist_analyse_vollstaendig(fm):
+                name_item.setBackground(QBrush(QColor("#FFF3CD")))
+                name_item.setToolTip(
+                    "Analyse unvollständig — Spurenelemente oder Energie fehlen.\n"
+                    "Ration mit diesem Produkt kann Unterversorgungen unterschätzen.")
             self.tabelle.setItem(row, 0, name_item)
             self.tabelle.setItem(row, 1, QTableWidgetItem(fm.get("hersteller") or "–"))
             self.tabelle.setItem(row, 2, QTableWidgetItem(fm.get("kategorie") or ""))

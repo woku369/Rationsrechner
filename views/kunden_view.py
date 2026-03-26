@@ -12,6 +12,14 @@ from PyQt6.QtGui import QFont
 import database
 
 
+WEIDE_TYPEN = ["Kein_Weidegang", "Paddock", "Weidegang"]
+WEIDE_LABEL = {
+    "Kein_Weidegang": "Kein Weidegang",
+    "Paddock":        "Paddock (ohne Bewuchs)",
+    "Weidegang":      "Weidegang (Bewuchs)",
+}
+
+
 DIAGNOSEN_LISTE = ["EMS", "Cushing", "PSSM1", "PSSM2", "MIM",
                    "Hufrehe", "COPD"]
 
@@ -162,7 +170,25 @@ class PferdDialog(QDialog):
         self.nutzung_combo.setCurrentIndex(NUTZUNGEN.index(nutz))
         form.addRow("Nutzung:", self.nutzung_combo)
 
-        self.geschlecht_combo = QComboBox()
+        # Weide
+        weide_lo = QHBoxLayout()
+        self.weide_combo = QComboBox()
+        for wt in WEIDE_TYPEN:
+            self.weide_combo.addItem(WEIDE_LABEL[wt], wt)
+        akt_weide = self.pferd.get("weide_typ") or "Kein_Weidegang"
+        if akt_weide in WEIDE_TYPEN:
+            self.weide_combo.setCurrentIndex(WEIDE_TYPEN.index(akt_weide))
+        self.weide_combo.currentTextChanged.connect(self._weide_typ_geaendert)
+        weide_lo.addWidget(self.weide_combo)
+        weide_lo.addWidget(QLabel("Stunden/Tag:"))
+        self.weide_stunden_spin = QDoubleSpinBox()
+        self.weide_stunden_spin.setRange(0, 24)
+        self.weide_stunden_spin.setSuffix(" h")
+        self.weide_stunden_spin.setSingleStep(0.5)
+        self.weide_stunden_spin.setValue(self.pferd.get("weide_stunden") or 0.0)
+        self.weide_stunden_spin.setEnabled(akt_weide == "Weidegang")
+        weide_lo.addWidget(self.weide_stunden_spin)
+        form.addRow("Weide:", weide_lo)
         self.geschlecht_combo.addItems(GESCHLECHTER)
         idx_g = GESCHLECHTER.index(self.pferd.get("geschlecht", "Stute"))
         self.geschlecht_combo.setCurrentIndex(idx_g)
@@ -273,6 +299,8 @@ class PferdDialog(QDialog):
             "override_energie_mj":  self.override_energie_spin.value() if self.override_aktiv_check.isChecked() else None,
             "override_begruendung": self.override_begruendung_edit.text().strip() or None,
             "raufutter_min_kg":     self.raufutter_min_spin.value() or None,
+            "weide_typ":            self.weide_combo.currentData(),
+            "weide_stunden":        self.weide_stunden_spin.value() if self.weide_combo.currentData() == "Weidegang" else 0.0,
         }
 
         if self.pferd.get("id"):
@@ -285,6 +313,10 @@ class PferdDialog(QDialog):
         """Aktiviert / deaktiviert die Override-Eingabefelder."""
         self.override_energie_spin.setEnabled(aktiv)
         self.override_begruendung_edit.setEnabled(aktiv)
+
+    def _weide_typ_geaendert(self, _):
+        wert = self.weide_combo.currentData()
+        self.weide_stunden_spin.setEnabled(wert == "Weidegang")
 
 
 class KundenView(QWidget):

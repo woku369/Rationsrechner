@@ -3,9 +3,12 @@ Rationsberechnung - berechnet Nährstoffgehalt einer Futterration
 und zeigt die Differenz zum Bedarf an.
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Optional
 from bedarfsberechnung import Bedarfswerte
+
+log = logging.getLogger(__name__)
 
 
 @dataclass

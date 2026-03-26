@@ -5,7 +5,7 @@
 
 ---
 
-## Aktueller Stand (v0.4 — März 2026)
+## Aktueller Stand (v0.5 — März 2026)
 
 | Modul | Status |
 |---|---|
@@ -24,6 +24,15 @@
 | **Gedämpftes Heu in Qualitäten (Auto-Seeding)** | ✅ fertig (v0.4) |
 | **Stockmaß (cm) + Rassenindex-Bewertung (KI)** | ✅ fertig (v0.4) |
 | **Preis/kg aller Futtermittel + Rationskostenberechnung** | ✅ fertig (v0.4) |
+| **Fehler-Logging** (`APPDATA\Rationsrechner\error.log`) | ✅ fertig (v0.5) |
+| **Ca:P-Verhältnis als Kennzahl + Warnhinweis** | ✅ fertig (v0.5) |
+| **Methionin + Biotin im Nährstoffvergleich** | ✅ fertig (v0.5) |
+| **Weide-Assistent (Paddock/Weidegang, NSC-Schätzung)** | ✅ fertig (v0.5) |
+| **Futtermittel-Vollständigkeitsflag (gelbe Markierung)** | ✅ fertig (v0.5) |
+| **Antagonismen-Erkennung im Optimierungsassistenten** | ✅ fertig (v0.5) |
+| **Automatische pytest-Tests (19 Tests)** | ✅ fertig (v0.5) |
+| **Rationsverläufe (Snapshot-Speicherung + Dialog)** | ✅ fertig (v0.5) |
+| **Stallzettel PDF (druckbarer Fütterungsplan)** | ✅ fertig (v0.5) |
 
 ---
 
@@ -119,9 +128,11 @@ Inno Setup → einzelne Input-`.exe` → Output: `Rationsrechner_Setup_v1.0.exe`
 
 ## Phase 2 — Qualität & Stabilität (Q2 2026)
 
+## Phase 2 — Qualität & Stabilität (Q2 2026)
+
 - [x] **requirements.txt** vervollständigen (`PyQt6`, `openpyxl`, `reportlab`, Versionen pinnen)
-- [ ] **Automatische Tests** — `pytest` für Bedarfsberechnung (K1–K6 Regressionen)
-- [ ] **Fehler-Logging** in `APPDATA\Rationsrechner\error.log` (statt stiller Ausnahmen)
+- [x] **Automatische Tests** — `pytest` für Bedarfsberechnung (K1–K6 Regressionen) ✅ v0.5
+- [x] **Fehler-Logging** in `APPDATA\Rationsrechner\error.log` (statt stiller Ausnahmen) ✅ v0.5
 - [ ] **Auto-Backup** der DB vor jedem Update auf neue Schema-Version
 - [ ] **Icons & Branding** — Programm-Icon, Splash-Screen
 - [ ] **Versionsnummer** im Titel / Über-Dialog
@@ -131,13 +142,15 @@ Inno Setup → einzelne Input-`.exe` → Output: `Rationsrechner_Setup_v1.0.exe`
 ## Phase 3 — Fachliche Erweiterungen (Q3 2026)
 
 - [ ] **Vitamin-D-Bedarf** (Stallhaltung vs. Weide, Sonnenexposition)
-- [ ] **Vitamin B1 / Biotin** im Vergleich anzeigen
-- [ ] **Methionin** im Vergleich anzeigen
-- [ ] **Ca:P-Verhältnis** als eigene Kennzahl (Warnung wenn < 1,5:1 oder > 3:1)
+- [x] **Vitamin B1 / Biotin** im Vergleich anzeigen ✅ v0.5
+- [x] **Methionin** im Vergleich anzeigen ✅ v0.5
+- [x] **Ca:P-Verhältnis** als eigene Kennzahl (Warnung wenn < 1.2:1 oder > 3.5:1) ✅ v0.5
 - [ ] **Kalium** im Vergleich anzeigen (relevant bei EMS/PPID)
-- [ ] **Weide-Assistent** — saisonale Fructan-/NSC-Schätzung aus Weidestunden
+- [x] **Weide-Assistent** — saisonale Fructan-/NSC-Schätzung aus Weidestunden ✅ v0.5
+- [x] **Rationsverläufe** — Snapshot-Speicherung, Verlaufs-Dialog ✅ v0.5
+- [x] **Stallzettel PDF** — druckbarer Fütterungsplan je Pferd ✅ v0.5
 - [ ] **Anamnese-Verlauf** — Gewicht & Beurteilungszahl (BCS) über Zeit tracken
-- [ ] **Fütterungsplan** druckbar (Wochenübersicht je Pferd)
+- [ ] **Antagonismen** im Optimierungsassistenten visuell hervorheben (oranges Kachel-Layout)
 
 ---
 

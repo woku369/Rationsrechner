@@ -169,6 +169,9 @@ class RationsView(QWidget):
         xlsx_btn = QPushButton("📊 Excel")
         xlsx_btn.setFixedWidth(90)
         xlsx_btn.clicked.connect(lambda: self._exportieren("xlsx"))
+        stall_btn = QPushButton("🐴 Stallzettel")
+        stall_btn.setFixedWidth(110)
+        stall_btn.clicked.connect(lambda: self._exportieren("stallzettel"))
         opt_btn = QPushButton("🔍 Optimierungsassistent")
         opt_btn.setFixedWidth(190)
         opt_btn.setStyleSheet(
@@ -177,6 +180,7 @@ class RationsView(QWidget):
         opt_btn.clicked.connect(self._oeffne_optimierungsassistent)
         top_lo.addWidget(pdf_btn)
         top_lo.addWidget(xlsx_btn)
+        top_lo.addWidget(stall_btn)
         top_lo.addWidget(opt_btn)
         layout.addLayout(top_lo)
 
@@ -341,12 +345,18 @@ class RationsView(QWidget):
         leeren_btn.clicked.connect(self._ration_leeren)
         schema_lo.addWidget(leeren_btn)
 
-        speichern_btn = QPushButton("\U0001f4be Ist-Schema speichern")
+        speichern_btn = QPushButton("💾 Ist-Schema speichern")
         speichern_btn.setToolTip(
             "Speichert die aktuelle Ration als Ist-Schema für dieses Pferd (je Saison getrennt).\n"
             "Wird beim nächsten Öffnen automatisch geladen.")
         speichern_btn.clicked.connect(self._schema_speichern)
         schema_lo.addWidget(speichern_btn)
+
+        verlauf_btn = QPushButton("📈 Verlauf")
+        verlauf_btn.setFixedWidth(90)
+        verlauf_btn.setToolTip("Gespeicherte Rationsverläufe anzeigen")
+        verlauf_btn.clicked.connect(self._oeffne_verlauf)
+        schema_lo.addWidget(verlauf_btn)
         layout.addLayout(schema_lo)
 
         # Summen
@@ -504,6 +514,24 @@ class RationsView(QWidget):
             heu_verlust_pct=self.heu_verlust_spin.value(),
             saison=self._aktueller_saison,
             heu_preis_kg=self.heu_preis_spin.value())
+
+        # Verlaufs-Snapshot anlegen
+        if hasattr(self, "_letzter_bedarf") and hasattr(self, "_letztes_ist"):
+            import dataclasses
+            try:
+                database.speichere_rations_snapshot(
+                    pferd_id         = self._aktuelles_pferd["id"],
+                    saison           = self._aktueller_saison,
+                    heu_menge        = heu_menge,
+                    heu_qualitaet_id = heu_id,
+                    positionen       = positionen,
+                    bedarf_dict      = dataclasses.asdict(self._letzter_bedarf),
+                    ist_dict         = dataclasses.asdict(self._letztes_ist),
+                )
+            except Exception as e:
+                import logging
+                logging.getLogger(__name__).exception("Verlaufs-Snapshot fehlgeschlagen")
+
         jetzt = datetime.now().strftime("%d.%m.%Y %H:%M")
         saison_lbl = {'Sommer': '\u2600\ufe0f Sommer', 'Winter': '\u2744\ufe0f Winter'}.get(
             self._aktueller_saison, '\U0001f33f Ganzjahr')
@@ -523,6 +551,17 @@ class RationsView(QWidget):
         self.heu_preis_spin.setValue(0.0)
         self._aktualisiere_heu_hinweis()
         self._berechne()
+
+    def _oeffne_verlauf(self):
+        if not self._aktuelles_pferd:
+            return
+        verlauf = database.lade_rations_verlauf(self._aktuelles_pferd["id"])
+        if not verlauf:
+            QMessageBox.information(self, "Verlauf", "Noch kein Verlauf gespeichert.")
+            return
+        from views.verlauf_view import VerlaufDialog
+        dlg = VerlaufDialog(verlauf, parent=self)
+        dlg.exec()
 
     def _lade_schema_fuer_pferd(self, pferd_id: int):
         """Lädt das gespeicherte Ist-Schema für die aktuelle Saison und befüllt Heu + Positionen."""
@@ -657,18 +696,20 @@ class RationsView(QWidget):
         pferde_param = PferdeParameter(
             gewicht_kg           = p["gewicht_kg"],
             alter_jahre          = p["alter_jahre"],
-            rasse_typ            = p.get("rasse_typ", "Warmblut"),
-            nutzung              = p.get("nutzung", "Freizeit"),
-            geschlecht           = p.get("geschlecht", "Stute"),
-            traechtigkeit        = p.get("traechtigkeit", 0),
-            laktation            = p.get("laktation", 0),
+            rasse_typ            = p.get("rasse_typ") or "Warmblut",
+            nutzung              = p.get("nutzung") or "Freizeit",
+            geschlecht           = p.get("geschlecht") or "Stute",
+            traechtigkeit        = p.get("traechtigkeit") or 0,
+            laktation            = p.get("laktation") or 0,
             diagnosen            = diag,
-            override_energie_mj  = p.get("override_energie_mj"),
-            override_rp_g        = p.get("override_rp_g"),
-            override_selen_mg    = p.get("override_selen_mg"),
-            override_nsc_max_pct = p.get("override_nsc_max_pct"),
-            override_begruendung = p.get("override_begruendung"),
-            raufutter_min_kg     = p.get("raufutter_min_kg"),
+            override_energie_mj  = p.get("override_energie_mj") or None,
+            override_rp_g        = p.get("override_rp_g") or None,
+            override_selen_mg    = p.get("override_selen_mg") or None,
+            override_nsc_max_pct = p.get("override_nsc_max_pct") or None,
+            override_begruendung = p.get("override_begruendung") or None,
+            raufutter_min_kg     = p.get("raufutter_min_kg") or None,
+            weide_typ            = p.get("weide_typ") or "Kein_Weidegang",
+            weide_stunden        = p.get("weide_stunden") or 0.0,
         )
 
         bedarf = berechne_bedarf(pferde_param)
@@ -727,6 +768,32 @@ class RationsView(QWidget):
 
         # Warnungen + Steuerpunkt-Hinweise
         hinweise = self._baue_steuerpunkt_hinweise(bedarf, ist, diff, positionen)
+
+        # Weide-NSC-Warnung
+        if bedarf.weide_warnung and bedarf.weide_nsc_hinweis_g > 0:
+            nsc_g = bedarf.weide_nsc_hinweis_g
+            diag_str = ', '.join(diag)
+            hinweise.insert(0,
+                f"<b>⚠ Weide-NSC-Hinweis:</b> Bei {p.get('weide_stunden', 0):.1f} h Weidegang "
+                f"nimmt das Pferd geschätzt <b>{nsc_g:.0f} g NSC</b> zusätzlich auf "
+                f"(~20% NSC in Weidegras, 2 kg TS/h).<br>"
+                f"&nbsp;&nbsp;Diagnose: {diag_str} → Weidezeit einschränken oder "
+                f"nur frühmorgens nach Frost."
+            )
+
+        # Vollständigkeits-Check der Futtermittel in der Ration
+        unvollstaendige = [
+            fm["name"] for fm, _ in self._rations_positionen
+            if not fm.get("analyse_vollstaendig") and not database.ist_analyse_vollstaendig(fm)
+        ]
+        if unvollstaendige:
+            hinweise.append(
+                f"<b>ℹ Unvollständige Analysedaten:</b> "
+                f"{', '.join(unvollstaendige)}<br>"
+                f"&nbsp;&nbsp;Spurenelemente dieser Produkte fehlen — "
+                f"Unterversorgung kann unterschätzt sein."
+            )
+
         if hinweise:
             html = (
                 "<style>p{margin:0 0 6px 0;}</style>"
@@ -841,6 +908,20 @@ class RationsView(QWidget):
                 f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
                 f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.selen_mg, bedarf.selen_mg)}")
 
+        # ── Ca:P-Verhältnis ─────────────────────────────────────────
+        cap = ist.calcium_g / ist.phosphor_g if ist.phosphor_g > 0 else 0.0
+        if ist.phosphor_g > 0 and cap < 1.2:
+            hinweise.append(
+                f"<b>⚠ Ca:P-Verhältnis kritisch ({cap:.2f}:1)</b> "
+                f"– Phosphor überwiegt Calcium. "
+                f"Knochensubstanz und Ca-Resorption gefährdet.<br>"
+                f"&nbsp;&nbsp;→ Calciumquelle ergänzen oder Phosphorlieferanten reduzieren")
+        elif ist.phosphor_g > 0 and cap > 3.5:
+            hinweise.append(
+                f"<b>⚠ Ca:P-Verhältnis sehr hoch ({cap:.2f}:1)</b> "
+                f"– Überschuss an Calcium hemmt Phosphor- und Mg-Aufnahme.<br>"
+                f"&nbsp;&nbsp;→ Calciumreiche Futtermittel (Luzerne, Kalk) reduzieren")
+
         # ── Kupfer ──────────────────────────────────────────────────
         if bedarf.kupfer_mg > 0 and ist.kupfer_mg > bedarf.kupfer_mg * 2.5:
             pct = (ist.kupfer_mg / bedarf.kupfer_mg - 1) * 100
@@ -902,6 +983,7 @@ class RationsView(QWidget):
             ("Energie",      "MJ/Tag",  bedarf.energie_mj,      ist.energie_mj),
             ("Rohprotein",   "g/Tag",   bedarf.rp_g,            ist.rohprotein_g),
             ("Lysin",        "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
+            ("Methionin",    "g/Tag",   bedarf.methionin_g,     ist.methionin_g),
             ("Rohfett",      "g/Tag",   None,                   ist.rohfett_g),
             ("Rohfaser",     "g/Tag",   None,                   ist.rohfaser_g),
             ("Stärke",       "% TS",    bedarf.stärke_max_pct,  ist.staerke_pct_von_ts),
@@ -920,6 +1002,7 @@ class RationsView(QWidget):
             (None, None, None, None),
             ("Vitamin A",    "IE/Tag",  bedarf.vit_a_ie,        ist.vit_a_ie),
             ("Vitamin E",    "mg/Tag",  bedarf.vit_e_mg,        ist.vit_e_mg),
+            ("Biotin",       "µg/Tag",  bedarf.biotin_mcg,      ist.biotin_mcg),
         ]
 
         self.vergleich_tabelle.setRowCount(0)
@@ -990,6 +1073,37 @@ class RationsView(QWidget):
                 self.vergleich_tabelle.setItem(row, 4, QTableWidgetItem(""))
                 self.vergleich_tabelle.setItem(row, 5, QTableWidgetItem(""))
 
+        # ── Ca:P-Verhältnis (Sonderbehandlung) ─────────────────────────────────
+        row = self.vergleich_tabelle.rowCount()
+        self.vergleich_tabelle.insertRow(row)
+        cap_ratio = ist.calcium_g / ist.phosphor_g if ist.phosphor_g > 0 else 0.0
+        self.vergleich_tabelle.setItem(row, 0, QTableWidgetItem("Ca:P-Verhältnis"))
+        self.vergleich_tabelle.setItem(row, 1, QTableWidgetItem("Ratio"))
+        self.vergleich_tabelle.setItem(row, 2, QTableWidgetItem("1.5 – 2.5"))
+        self.vergleich_tabelle.setItem(row, 3, QTableWidgetItem(f"{cap_ratio:.2f}" if ist.phosphor_g > 0 else "–"))
+        if 1.5 <= cap_ratio <= 2.5:
+            farbe_cap = FARBE_OK
+            cap_text = "✓ OK"
+        elif cap_ratio < 1.2 and ist.phosphor_g > 0:
+            farbe_cap = FARBE_LIMIT
+            cap_text = "⚠ P zu hoch!"
+        elif cap_ratio < 1.5 and ist.phosphor_g > 0:
+            farbe_cap = FARBE_UEBER
+            cap_text = "⚠ Ca:P niedrig"
+        elif cap_ratio > 3.5:
+            farbe_cap = FARBE_UEBER
+            cap_text = "⚠ Ca sehr hoch"
+        else:
+            farbe_cap = FARBE_OK
+            cap_text = "✓ OK"
+        if ist.phosphor_g > 0:
+            cap_item = QTableWidgetItem(cap_text)
+            cap_item.setBackground(QBrush(farbe_cap))
+            self.vergleich_tabelle.setItem(row, 4, cap_item)
+        else:
+            self.vergleich_tabelle.setItem(row, 4, QTableWidgetItem(""))
+        self.vergleich_tabelle.setItem(row, 5, QTableWidgetItem(""))
+
     # ----------------------------------------------------------------
     # Export
     # ----------------------------------------------------------------
@@ -1034,6 +1148,32 @@ class RationsView(QWidget):
                     pfad)
                 QMessageBox.information(self, "Erfolg", f"Excel gespeichert:\n{pfad}")
             except Exception as e:
+                QMessageBox.critical(self, "Fehler", str(e))
+
+        elif format == "stallzettel":
+            pfad, _ = QFileDialog.getSaveFileName(
+                self, "Stallzettel speichern", "", "PDF-Dateien (*.pdf)")
+            if not pfad:
+                return
+            try:
+                from export_module import export_stallzettel_pdf
+                export_stallzettel_pdf(
+                    pferd=self._aktuelles_pferd,
+                    positionen=self._letzte_positionen,
+                    heu_menge=self.heu_menge.value(),
+                    heu_qualitaet=self.heu_combo.currentData(),
+                    heu_verlust_pct=self.heu_verlust_spin.value(),
+                    heu_mahlzeiten=self.heu_mahlzeiten_spin.value(),
+                    bedarf=self._letzter_bedarf,
+                    ist=self._letztes_ist,
+                    pfad=pfad,
+                )
+                QMessageBox.information(self, "Fertig", f"Stallzettel gespeichert:\n{pfad}")
+                import os
+                if os.sys.platform == "win32":
+                    os.startfile(pfad)
+            except Exception as e:
+                log.exception("Stallzettel-Export fehlgeschlagen: %s", pfad)
                 QMessageBox.critical(self, "Fehler", str(e))
 
     # ----------------------------------------------------------------

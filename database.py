@@ -1,14 +1,17 @@
-﻿"""
+"""
 Datenbankschicht - SQLite Schema und Datenzugriff
 Pferde-Rationsrechner
 """
 
+import logging
 import sqlite3
 import os
 import sys
 import shutil
 from pathlib import Path
 from datetime import datetime
+
+log = logging.getLogger(__name__)
 
 # Im frozen-Modus (PyInstaller-EXE) liegt die Datenbank unter
 # %APPDATA%\Rationsrechner\rationsrechner.db — persistent über Updates.
@@ -81,9 +84,23 @@ def init_db():
             conn.execute("ALTER TABLE pferde ADD COLUMN stockmass_cm REAL")
         except Exception:
             pass
+        # Migration: pferde — Weidestunden
+        for col, typ in [
+            ("weide_typ",     "TEXT DEFAULT 'Kein_Weidegang'"),
+            ("weide_stunden", "REAL DEFAULT 0.0"),
+        ]:
+            try:
+                conn.execute(f"ALTER TABLE pferde ADD COLUMN {col} {typ}")
+            except Exception:
+                pass
         # Migration: futtermittel — Preis pro kg (für Rationskostenberechnung)
         try:
             conn.execute("ALTER TABLE futtermittel ADD COLUMN preis_pro_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: futtermittel — Vollständigkeitsflag
+        try:
+            conn.execute("ALTER TABLE futtermittel ADD COLUMN analyse_vollstaendig INTEGER DEFAULT 0")
         except Exception:
             pass
         # Migration: supplement_katalog — Preis pro kg
@@ -110,21 +127,6 @@ def init_db():
                 WHERE name=? AND hersteller=?
             """, (ku, zn, mn, se, ly, me, name, hersteller))
 
-        # Migration: Duplikate bereinigen (z.B. Rapsöl: NULL-Hersteller-Bug)
-        # Behält jeweils den NEUESTEN Eintrag (MAX(id)), da spätere Einträge
-        # typischerweise vollständigere oder korrigierte Nährwerte enthalten.
-        conn.execute("""
-            DELETE FROM futtermittel
-            WHERE id NOT IN (
-                SELECT MAX(id)
-                FROM futtermittel
-                GROUP BY name, COALESCE(hersteller, '')
-            )
-            AND id NOT IN (SELECT futtermittel_id FROM rations_positionen)
-            AND id NOT IN (SELECT misch_fm_id      FROM mischfuttermittel_komponenten)
-            AND id NOT IN (SELECT komponente_fm_id FROM mischfuttermittel_komponenten)
-            AND id NOT IN (SELECT futtermittel_id  FROM variante_position)
-        """)
         # Testdatensätze bereinigen
         conn.execute("DELETE FROM futtermittel WHERE name LIKE '__TEST%'")
         _seed_stammdaten(conn)
@@ -398,6 +400,18 @@ def _create_tables(conn: sqlite3.Connection):
     );
 
     -- ============================================================
+    -- RATIONS-VERLAUF (Snapshots bei Schema-Speicherung)
+    -- ============================================================
+    CREATE TABLE IF NOT EXISTS rations_verlauf (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        pferd_id    INTEGER NOT NULL REFERENCES pferde(id) ON DELETE CASCADE,
+        saison      TEXT DEFAULT 'Ganzjahr',
+        datum       TEXT NOT NULL DEFAULT (datetime('now')),
+        kommentar   TEXT,
+        snapshot    TEXT NOT NULL
+    );
+
+    -- ============================================================
     -- OPTIMIERUNGSVARIANTEN
     -- ============================================================
     CREATE TABLE IF NOT EXISTS optimierungs_variante (
@@ -543,26 +557,17 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
      Agrobs (bestehend): PRE ALPIN Wiesencobs, Wiesenflakes, Senior, AlpenGrün Müsli,
                          MYO Protein Flakes, Protein Light Flakes, Luzernecobs
      Agrobs (neu):       Aspero, Bio Wiesencobs, AlpenGrün Mash, compact,
-                         LeichtGenuss, AlpenHeu, Stroh, Luzerne+, Grünhafer,
-                         Kraftpaket (Etikett 03/2026)
+                         LeichtGenuss, AlpenHeu, Stroh, Luzerne+, Grünhafer
      St. Hippolyt:       Glyx-Mash (Platzhalter), WES Sensitive Bodyguard (Platzhalter),
                          MicroVital (Platzhalter), GlyxWiese Seniorfaser (Schätzwert)
      Rohstoffe:          Rapsöl
     """
 
-    def _exists(name: str, hersteller) -> bool:
-        # Wichtig: SQLite-NULL kann nicht mit = verglichen werden (NULL=NULL → FALSE).
-        # Deshalb je nach Hersteller-Wert IS NULL oder = ? verwenden.
-        if hersteller is None:
-            row = conn.execute(
-                "SELECT id FROM futtermittel WHERE name=? AND hersteller IS NULL LIMIT 1",
-                (name,)
-            ).fetchone()
-        else:
-            row = conn.execute(
-                "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
-                (name, hersteller)
-            ).fetchone()
+    def _exists(name: str, hersteller: str) -> bool:
+        row = conn.execute(
+            "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
+            (name, hersteller)
+        ).fetchone()
         return row is not None
 
     jetzt = datetime.now().isoformat()
@@ -838,26 +843,6 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
          None, None, None, None, None, None,
          None, None, None, None, None,
          "Herstellerangabe agrobs.de 07/2025"),
-
-        # ---- Kraftpaket ------------------------------------------------
-        # Ergänzungsfuttermittel für Pferde nach GMP+ FSA gesichert
-        # Zusammensetzung: Wiesengräser und -kräuter (warmluftgetrocknet, pelletiert),
-        #   ganze Maispflanze (warmluftgetrocknet, pelletiert),
-        #   Luzerne (warmluftgetrocknet, pelletiert)
-        # FM: RP 8,70 | RFett 2,20 | RF 21,10 | RA 7,40 | ME 8,00 MJ/kg
-        #     Stk 13,00 | Zuk 5,30 | Fruktan 1,60
-        #     Ca 0,60 | P 0,20 | Na 0,02
-        # Fütterungsempfehlung: 300–500 g je 100 kg KGW/Tag
-        #   Zum Aufluttern: 1,2 kg ersetzen ca. 1 kg Getreide
-        # HINWEIS: Stärke 14,77% TS → NSC 20,80% TS → NICHT für EMS/Cushing/PSSM!
-        # Quelle: Etikett (Charge 11126000051226, MHD 05.12.2026), 03/2026
-        ("Kraftpaket", "Agrobs", "Ergaenzungsfutter", "Pellets", 12.0,
-          9.09,  9.89, None, None,
-          2.50, 23.98, 14.77,  6.02, 20.80,
-          6.82,  2.27,  None,  0.23,  None,
-         None, None, None, None, None, None,
-         None, None, None, None, None,
-         "Herstellerangabe Etikett Agrobs Kraftpaket, Charge 11126000051226, 03/2026"),
     ]
 
     for eintrag in agrobs_neu:
@@ -1532,6 +1517,16 @@ def loesche_variante(variante_id: int) -> None:
         )
 
 
+def ist_analyse_vollstaendig(row: dict) -> bool:
+    """Prüft ob die Kernfelder eines Futtermittels befüllt sind."""
+    PFLICHTFELDER = [
+        "energie_mj_me", "rohprotein_pct", "calcium_g",
+        "phosphor_g", "kupfer_mg", "zink_mg", "selen_mg",
+    ]
+    return all(row.get(f) is not None and row.get(f, 0) > 0
+               for f in PFLICHTFELDER)
+
+
 def alle_futtermittel(kategorie: str = None) -> list:
     with get_connection() as conn:
         if kategorie:
@@ -1656,6 +1651,40 @@ def lade_ist_schema(pferd_id: int, saison: str = 'Ganzjahr') -> dict | None:
             ],
             "heu": dict(heu) if heu else None,
         }
+
+
+def speichere_rations_snapshot(pferd_id: int, saison: str,
+                               heu_menge: float, heu_qualitaet_id,
+                               positionen: list,
+                               bedarf_dict: dict,
+                               ist_dict: dict,
+                               kommentar: str = "") -> int:
+    """Legt einen Verlaufs-Snapshot an. positionen: [(fm_id, menge_kg)]"""
+    import json
+    snapshot = json.dumps({
+        "heu_menge":        heu_menge,
+        "heu_qualitaet_id": heu_qualitaet_id,
+        "positionen":       positionen,
+        "bedarf":           bedarf_dict,
+        "ist":              ist_dict,
+    }, ensure_ascii=False)
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO rations_verlauf (pferd_id, saison, kommentar, snapshot) "
+            "VALUES (?, ?, ?, ?)",
+            (pferd_id, saison, kommentar, snapshot))
+        return cur.lastrowid
+
+
+def lade_rations_verlauf(pferd_id: int) -> list:
+    """Gibt die letzten 50 Verlaufs-Snapshots für ein Pferd zurück (neueste zuerst)."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, datum, saison, kommentar, snapshot "
+            "FROM rations_verlauf WHERE pferd_id=? "
+            "ORDER BY datum DESC LIMIT 50",
+            (pferd_id,)).fetchall()
+    return [dict(r) for r in rows]
 
 
 def speichere_futtermittel(daten: dict) -> int:

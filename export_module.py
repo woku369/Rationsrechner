@@ -2,9 +2,12 @@
 Export-Modul: PDF und XLSX-Ausgabe der Rationsauswertung
 """
 
+import logging
 from pathlib import Path
 from datetime import datetime
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -1018,3 +1021,229 @@ def exportiere_vergleich_xlsx(ziel_pfad: str, pferd: dict, bedarf,
         ws.column_dimensions[col_letter].width = 20
 
     wb.save(ziel_pfad)
+
+
+# ---------------------------------------------------------------------------
+# Stallzettel PDF  –  einfacher Handzettel für den Stall
+# ---------------------------------------------------------------------------
+
+def export_stallzettel_pdf(
+    pferd: dict,
+    positionen: list,
+    heu_menge: float,
+    heu_qualitaet: dict | None,
+    heu_verlust_pct: float,
+    heu_mahlzeiten: int,
+    bedarf,
+    ist,
+    pfad: str,
+):
+    """
+    Erstellt einen kompakten A4-Stallzettel mit Fütterungsplan.
+
+    Enthält:
+    - Pferdename + Datum + Gewicht
+    - Heu-Mahlzeiten (Brutto-Menge pro Gabe)
+    - Kraftfutter und Ergänzungsmittel mit Menge pro Mahlzeit
+    - Kurze Nährstoffübersicht (Energie, Rohprotein, Ca, P)
+    """
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib import colors
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import cm, mm
+        from reportlab.platypus import (
+            SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle,
+            HRFlowable,
+        )
+    except ImportError:
+        raise RuntimeError("reportlab ist nicht installiert.")
+
+    import datetime
+
+    DUNKELBLAU = colors.HexColor("#2E4057")
+    HELLBLAU   = colors.HexColor("#D0E8FF")
+    HELLGRAU   = colors.HexColor("#F5F5F5")
+    WEISS      = colors.white
+
+    styles = getSampleStyleSheet()
+
+    def S(base_name, **kw):
+        base = styles.get(base_name) or styles["Normal"]
+        return ParagraphStyle(f"_SZ_{base_name}_{id(kw)}", parent=base, **kw)
+
+    s_titel  = S("Normal", fontSize=14, textColor=DUNKELBLAU,
+                 fontName="Helvetica-Bold", spaceAfter=1*mm)
+    s_sub    = S("Normal", fontSize=8,  textColor=colors.grey, spaceAfter=3*mm)
+    s_head   = S("Normal", fontSize=9,  textColor=WEISS,
+                 fontName="Helvetica-Bold")
+    s_body   = S("Normal", fontSize=9,  leading=13)
+    s_klein  = S("Normal", fontSize=7.5, textColor=colors.grey, leading=11)
+
+    doc = SimpleDocTemplate(
+        pfad,
+        pagesize=A4,
+        leftMargin=2*cm, rightMargin=2*cm,
+        topMargin=2*cm, bottomMargin=2*cm,
+    )
+    story = []
+
+    # ── Kopfzeile ──────────────────────────────────────────────────────────
+    name    = pferd.get("name", "–")
+    gewicht = pferd.get("gewicht_kg") or "–"
+    datum   = datetime.date.today().strftime("%d.%m.%Y")
+
+    story.append(Paragraph(f"Stallzettel – {name}", s_titel))
+    story.append(Paragraph(
+        f"Datum: {datum}  |  Gewicht: {gewicht} kg  |  "
+        f"Rationsrechner Gurktaler Reit- und Fahrsport",
+        s_sub))
+    story.append(HRFlowable(width="100%", thickness=1,
+                            color=DUNKELBLAU, spaceAfter=4*mm))
+
+    # ── Heu ────────────────────────────────────────────────────────────────
+    story.append(Paragraph("Grundfutter (Heu)", s_head.__class__(
+        "_heu_head", parent=s_head, textColor=DUNKELBLAU, fontSize=10,
+        fontName="Helvetica-Bold", spaceAfter=1*mm)))
+
+    heu_netto  = heu_menge
+    heu_brutto = heu_netto * (1 + heu_verlust_pct / 100)
+    pro_gabe   = heu_brutto / max(heu_mahlzeiten, 1)
+    heu_name   = (heu_qualitaet.get("name", "Heu") if heu_qualitaet else "Heu")
+
+    heu_daten = [
+        ["Futtermittel", "Tägl. Menge (netto)", "Verlust", "Gaben/Tag", "Menge/Gabe (brutto)"],
+        [heu_name,
+         f"{heu_netto:.1f} kg",
+         f"{heu_verlust_pct:.0f} %",
+         str(heu_mahlzeiten),
+         f"{pro_gabe:.2f} kg"],
+    ]
+    heu_ts = TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), DUNKELBLAU),
+        ("TEXTCOLOR",  (0, 0), (-1, 0), WEISS),
+        ("FONTNAME",   (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE",   (0, 0), (-1, -1), 8.5),
+        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [WEISS, HELLGRAU]),
+        ("GRID",       (0, 0), (-1, -1), 0.3, colors.HexColor("#CCCCCC")),
+        ("ALIGN",      (1, 0), (-1, -1), "CENTER"),
+        ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING", (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ])
+    story.append(Table(
+        heu_daten,
+        colWidths=[4.5*cm, 3.5*cm, 2*cm, 2*cm, 4*cm],
+        style=heu_ts))
+    story.append(Spacer(1, 4*mm))
+
+    # ── Kraft-/Ergänzungsfutter ────────────────────────────────────────────
+    if positionen:
+        story.append(Paragraph("Kraft- und Ergänzungsfutter", s_head.__class__(
+            "_kf_head", parent=s_head, textColor=DUNKELBLAU, fontSize=10,
+            fontName="Helvetica-Bold", spaceAfter=1*mm)))
+
+        kf_daten = [["Futtermittel", "Menge/Tag", "Mahlzeiten", "Menge/Gabe"]]
+        for fm, menge in positionen:
+            fname   = fm.get("name", "–")
+            mal     = fm.get("mahlzeiten", 2) or 2
+            p_gabe  = menge / max(mal, 1)
+            kf_daten.append([
+                fname,
+                f"{menge:.0f} g",
+                str(mal),
+                f"{p_gabe:.0f} g",
+            ])
+        kf_ts = TableStyle([
+            ("BACKGROUND",    (0, 0), (-1, 0), colors.HexColor("#4A7C9E")),
+            ("TEXTCOLOR",     (0, 0), (-1, 0), WEISS),
+            ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTSIZE",      (0, 0), (-1, -1), 8.5),
+            ("ROWBACKGROUNDS",(0, 1), (-1, -1), [WEISS, HELLBLAU]),
+            ("GRID",          (0, 0), (-1, -1), 0.3, colors.HexColor("#CCCCCC")),
+            ("ALIGN",         (1, 0), (-1, -1), "CENTER"),
+            ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING",    (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+        ])
+        story.append(Table(
+            kf_daten,
+            colWidths=[6*cm, 3*cm, 3*cm, 4*cm],
+            style=kf_ts))
+        story.append(Spacer(1, 4*mm))
+
+    # ── Nährstoffübersicht ─────────────────────────────────────────────────
+    story.append(HRFlowable(width="100%", thickness=0.5,
+                            color=colors.HexColor("#AAAAAA"), spaceAfter=3*mm))
+    story.append(Paragraph("Nährstoffübersicht (berechnete Ist-Versorgung vs. Bedarf)",
+                            s_head.__class__("_naehr_head", parent=s_head,
+                                             textColor=DUNKELBLAU, fontSize=10,
+                                             fontName="Helvetica-Bold", spaceAfter=1*mm)))
+
+    def _fmt(val):
+        if val is None:
+            return "–"
+        try:
+            return f"{float(val):.1f}"
+        except (TypeError, ValueError):
+            return "–"
+
+    naehr_daten = [
+        ["Nährstoff", "Einheit", "Bedarf", "Ist", "Differenz"],
+    ]
+    felder = [
+        ("Energie",     "MJ DE/Tag", bedarf.energie_mj if bedarf else None,
+                                     ist.energie_mj    if ist    else None),
+        ("Rohprotein",  "g/Tag",     bedarf.rohprotein_g if bedarf else None,
+                                     ist.rohprotein_g    if ist    else None),
+        ("Calcium",     "g/Tag",     bedarf.calcium_g if bedarf else None,
+                                     ist.calcium_g    if ist    else None),
+        ("Phosphor",    "g/Tag",     bedarf.phosphor_g if bedarf else None,
+                                     ist.phosphor_g    if ist    else None),
+        ("Magnesium",   "g/Tag",     bedarf.magnesium_g if bedarf else None,
+                                     ist.magnesium_g    if ist    else None),
+    ]
+    for label, einheit, b_val, i_val in felder:
+        if b_val is not None and i_val is not None:
+            diff = i_val - b_val
+            diff_str = f"{diff:+.1f}"
+        else:
+            diff_str = "–"
+        naehr_daten.append([
+            label, einheit, _fmt(b_val), _fmt(i_val), diff_str,
+        ])
+
+    naehr_ts = TableStyle([
+        ("BACKGROUND",    (0, 0), (-1, 0), DUNKELBLAU),
+        ("TEXTCOLOR",     (0, 0), (-1, 0), WEISS),
+        ("FONTNAME",      (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("FONTSIZE",      (0, 0), (-1, -1), 8.5),
+        ("ROWBACKGROUNDS",(0, 1), (-1, -1), [WEISS, HELLGRAU]),
+        ("GRID",          (0, 0), (-1, -1), 0.3, colors.HexColor("#CCCCCC")),
+        ("ALIGN",         (1, 0), (-1, -1), "CENTER"),
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING",    (0, 0), (-1, -1), 3),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+    ])
+    story.append(Table(
+        naehr_daten,
+        colWidths=[3.5*cm, 2.5*cm, 3*cm, 3*cm, 4*cm],
+        style=naehr_ts))
+
+    # ── Notizfeld ──────────────────────────────────────────────────────────
+    story.append(Spacer(1, 5*mm))
+    story.append(HRFlowable(width="100%", thickness=0.5,
+                            color=colors.HexColor("#AAAAAA"), spaceAfter=3*mm))
+    story.append(Paragraph("Notizen / Besonderheiten:", s_body))
+    story.append(Spacer(1, 2*cm))
+    story.append(HRFlowable(width="100%", thickness=0.3,
+                            color=colors.HexColor("#CCCCCC")))
+    story.append(Spacer(1, 1*cm))
+    story.append(HRFlowable(width="100%", thickness=0.3,
+                            color=colors.HexColor("#CCCCCC")))
+    story.append(Spacer(1, 5*mm))
+    story.append(Paragraph(
+        "Erstellt mit Gurktaler Rationsrechner  •  Nur für den internen Gebrauch",
+        s_klein))
+
+    doc.build(story)

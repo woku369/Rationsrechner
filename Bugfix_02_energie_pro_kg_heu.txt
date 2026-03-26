@@ -1,0 +1,115 @@
+================================================================================
+BUGFIX 02 — Falscher Divisor in energie_pro_kg_heu (Optimierungsassistent)
+================================================================================
+Datei:   optimierung.py
+Funktion: generiere_vorschlaege()
+Zeilen:  ca. 105-120 (Energie-Anpassungsblock)
+
+PROBLEM
+-------
+Der Code berechnet den Energieinhalt pro kg Heu so:
+
+    energie_pro_kg_heu = energie_ist / heu_menge_kg
+
+Dabei ist energie_ist die GESAMTENERGIE der Ration (Heu + Kraftfutter + Supplemente).
+Der Divisor heu_menge_kg ist aber nur die Heumenge.
+
+Ergebnis: energie_pro_kg_heu ist systematisch zu hoch (je mehr Kraftfutter,
+desto groesser der Fehler). Die daraus berechnete Ziel-Heumenge (ziel_heu) ist
+zu klein → Heu-Reduktionsvorschlag staerker als noetig.
+
+Beispiel:
+  500 kg Warmblut, Freizeit, Bedarf 68 MJ
+  Ration: 10 kg Heu (70 MJ) + 2 kg Musli (22 MJ) = 92 MJ gesamt
+  energie_pro_kg_heu (IST):  92 / 10 = 9.2 MJ/kg   ← falsch
+  energie_pro_kg_heu (SOLL): 70 / 10 = 7.0 MJ/kg   ← korrekt
+  ziel_heu (IST):  68 * 0.85 / 9.2  = 6.3 kg   ← zu wenig
+  ziel_heu (SOLL): (68 - 22) * 0.85 / 7.0 = 5.6 kg  ← korrekt (Kraftfutter bleibt)
+
+--------------------------------------------------------------------------------
+IST (fehlerhaft)
+--------------------------------------------------------------------------------
+
+    if energie_bed > 0:
+        e_diff_pct = (energie_ist - energie_bed) / energie_bed * 100
+        if e_diff_pct > 20 and heu_menge_kg > 0:
+            energie_pro_kg_heu = energie_ist / heu_menge_kg if heu_menge_kg else 7.0
+            ziel_heu = energie_bed * 0.85 / energie_pro_kg_heu
+            delta = ziel_heu - heu_menge_kg
+
+--------------------------------------------------------------------------------
+SOLL (korrekt) — Variante A: Heu-Energie separat uebergeben
+--------------------------------------------------------------------------------
+
+Schritt 1: Signatur von generiere_vorschlaege() erweitern:
+
+    def generiere_vorschlaege(
+        ist: RationsErgebnis,
+        bedarf: Bedarfswerte,
+        heu_menge_kg: float = 0.0,
+        heu_energie_mj: float = 0.0,      # NEU: Energiebeitrag des Heus
+    ) -> tuple[List[Vorschlag], List[FutteranpassungVorschlag]]:
+
+Schritt 2: Berechnungsblock korrigieren:
+
+    if energie_bed > 0:
+        e_diff_pct = (energie_ist - energie_bed) / energie_bed * 100
+        if e_diff_pct > 20 and heu_menge_kg > 0:
+            # Nur Heu-Energie als Grundlage verwenden (nicht Gesamtration)
+            if heu_energie_mj > 0 and heu_menge_kg > 0:
+                energie_pro_kg_heu = heu_energie_mj / heu_menge_kg
+            else:
+                energie_pro_kg_heu = 7.5   # konservativer Fallback (MJ/kg FM Heu)
+            # Zielenergie = Gesamtbedarf minus Nicht-Heu-Energie
+            energie_nicht_heu = energie_ist - heu_energie_mj
+            ziel_heu_energie = max(0.0, energie_bed - energie_nicht_heu)
+            if energie_pro_kg_heu > 0:
+                ziel_heu = ziel_heu_energie / energie_pro_kg_heu
+            else:
+                ziel_heu = heu_menge_kg * 0.8
+            delta = ziel_heu - heu_menge_kg
+
+Schritt 3: Aufruf in views\optimierungs_view.py anpassen.
+Dort wird generiere_vorschlaege() aufgerufen — heu_energie_mj hinzufuegen:
+
+    # Heu-Energiebeitrag berechnen (vor dem Aufruf)
+    heu_energie_mj = 0.0
+    if heu_qualitaet and heu_menge_kg > 0:
+        heu_pos = heu_als_position(heu_qualitaet, heu_menge_kg)
+        tm_heu = heu_menge_kg * (1 - heu_pos.wassergehalt_pct / 100)
+        heu_energie_mj = tm_heu * heu_pos.energie_mj_me
+
+    vorschlaege, anpassungen = generiere_vorschlaege(
+        ist=ist,
+        bedarf=bedarf,
+        heu_menge_kg=heu_menge_kg,
+        heu_energie_mj=heu_energie_mj,   # neu
+    )
+
+--------------------------------------------------------------------------------
+SOLL — Variante B: Minimale Aenderung (kein neuer Parameter)
+--------------------------------------------------------------------------------
+
+Wenn der Aufruf nicht geaendert werden soll, Fallback auf 7.5 MJ/kg verwenden
+und den fehlerhaften Anteil mit einem Kommentar markieren (quick fix):
+
+    if e_diff_pct > 20 and heu_menge_kg > 0:
+        # HINWEIS: energie_ist enthaelt Gesamtration, nicht nur Heu.
+        # Fallback 7.5 MJ/kg FM ist konservativer aber stabiler als Division durch Gesamtenergie.
+        energie_pro_kg_heu = 7.5   # typischer Mittelwert Wiesenheu (Qualitaet mittel)
+        ziel_heu = energie_bed * 0.85 / energie_pro_kg_heu
+        delta = ziel_heu - heu_menge_kg
+
+Variante B ist einfacher umzusetzen, aber ungenauer bei extremen Heuqualitaeten.
+Empfehlung: Variante A fuer naechste Version.
+
+VERIFIKATION
+------------
+1. Pferd anlegen (500 kg, Freizeit).
+2. Ration: 10 kg Heu (Qualitaet "Mittel") + 2 kg energiereiches Kraftfutter.
+3. Optimierungsassistent oeffnen.
+4. Heu-Reduktionsvorschlag pruefen:
+   - IST (bug): Vorschlag wahrscheinlich ~6 kg oder weniger
+   - SOLL: Vorschlag sollte ~7-8 kg sein (Kraftfutter bleibt bestehen)
+5. Variante A: Nur mit Heu (kein Kraftfutter) → gleiche Ergebnisse wie vorher.
+================================================================================

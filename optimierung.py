@@ -7,9 +7,12 @@ Architektur:
   - berechne_variante_ergebnis(): berechnet eine Variante aus DB-Daten
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import List, Optional
 import database
+
+log = logging.getLogger(__name__)
 from rationsrechner import (
     RationsPosition, RationsErgebnis, berechne_ration,
     heu_als_position, position_aus_db_row,
@@ -51,6 +54,17 @@ SUPPLEMENTIERBARE_FELDER = {
     "lysin_g", "methionin_g", "threonin_g",
     "calcium_g", "phosphor_g", "magnesium_g", "natrium_g",
 }
+
+# Antagonismus-Matrix: hoher Verursacher blockiert Resorption des betroffenen Nährstoffs
+# Format: (verursacher_feld, betroffenes_feld, schwelle_pct_über_bedarf, hinweis)
+ANTAGONISMEN = [
+    ("zink_mg",   "kupfer_mg",   30,
+     "Hoher Zinkgehalt hemmt Kupfer-Resorption (Zn:Cu-Antagonismus)."),
+    ("eisen_mg",  "kupfer_mg",   50,
+     "Hoher Eisengehalt hemmt Kupferaufnahme."),
+    ("calcium_g", "magnesium_g", 80,
+     "Überschuss Calcium kann Magnesium-Resorption einschränken."),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +109,7 @@ def generiere_vorschlaege(
     ist: RationsErgebnis,
     bedarf: Bedarfswerte,
     heu_menge_kg: float = 0.0,
+    heu_energie_mj: float = 0.0,
 ) -> tuple[List[Vorschlag], List[FutteranpassungVorschlag]]:
     """
     Analysiert IST vs BEDARF und gibt zwei Listen zurück:
@@ -145,6 +160,17 @@ def generiere_vorschlaege(
 
         hinweis = _generiere_hinweis(ist_feld, diff_pct, ist_val, bed_val, einheit)
 
+        # Antagonismus-Check: Supplement sperren wenn Verursacher am Limit
+        antagonismus_hinweis = None
+        for (verursacher, betroffen, schwelle_pct, ant_hinweis) in ANTAGONISMEN:
+            if betroffen != ist_feld:
+                continue
+            v_ist = getattr(ist, verursacher, 0.0) or 0.0
+            v_bed = getattr(bedarf, verursacher, 0.0) or 0.0
+            if v_bed > 0 and (v_ist - v_bed) / v_bed * 100 > schwelle_pct:
+                antagonismus_hinweis = ant_hinweis
+                break
+
         v = Vorschlag(
             naehr_feld=ist_feld,
             anzeige_name=anzeige,
@@ -158,6 +184,23 @@ def generiere_vorschlaege(
             typ=typ,
             hinweis=hinweis,
         )
+        # Antagonismus anwenden: Supplement-Empfehlung sperren
+        if antagonismus_hinweis and typ == "Defizit":
+            v.supplemente = []
+            v.typ = "Defizit_blockiert"
+            v.hinweis = (
+                f"⛔ Supplement nicht empfohlen: {antagonismus_hinweis}\n"
+                f"→ Zuerst den Verursacher in der Ration reduzieren."
+            )
+        # Selen: hartes Toxizitätslimit (> 150% des Bedarfs)
+        if ist_feld == "selen_mg" and ist_val > bed_val * 1.5 and bed_val > 0:
+            v.supplemente = []
+            v.typ = "Ueberversorgung_kritisch"
+            v.hinweis = (
+                "⛔ Selen-Überversorgung! Kein weiteres Se-Supplement. "
+                "Toxizitätsgrenze sehr eng (ca. 0.5 mg/kg KGW/Tag). "
+                "Alle selenreichen Futtermittel prüfen."
+            )
         vorschlaege.append(v)
 
     # Energie-Anpassung über Heu vorschlagen
@@ -167,9 +210,18 @@ def generiere_vorschlaege(
         e_diff_pct = (energie_ist - energie_bed) / energie_bed * 100
         if e_diff_pct > 20 and heu_menge_kg > 0:
             # Überversorgung Energie → Heu reduzieren
-            # grobe Schätzung: Energie pro kg Heu (~7–9 MJ/kg FM × 0,88 TS)
-            energie_pro_kg_heu = energie_ist / heu_menge_kg if heu_menge_kg else 7.0
-            ziel_heu = energie_bed * 0.85 / energie_pro_kg_heu  # Energie-Ziel 85% (Rest Kraftfutter)
+            # Nur Heu-Energie als Grundlage verwenden (nicht Gesamtration)
+            if heu_energie_mj > 0 and heu_menge_kg > 0:
+                energie_pro_kg_heu = heu_energie_mj / heu_menge_kg
+            else:
+                energie_pro_kg_heu = 7.5   # konservativer Fallback (MJ/kg FM Heu)
+            # Zielenergie = Gesamtbedarf minus Nicht-Heu-Energie
+            energie_nicht_heu = energie_ist - heu_energie_mj
+            ziel_heu_energie = max(0.0, energie_bed - energie_nicht_heu)
+            if energie_pro_kg_heu > 0:
+                ziel_heu = ziel_heu_energie / energie_pro_kg_heu
+            else:
+                ziel_heu = heu_menge_kg * 0.8
             delta = ziel_heu - heu_menge_kg
             if delta < -0.3:  # mind. 300g Reduktion
                 anpassungen.append(FutteranpassungVorschlag(

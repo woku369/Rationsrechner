@@ -61,9 +61,16 @@ class OptimierungsDialog(QDialog):
         self._varianten       = []          # aus DB
         self._aktuelle_var_id = None        # aktuell im Editor
 
+        # Heu-Energiebeitrag berechnen
+        heu_energie_mj = 0.0
+        if heu_qualitaet and heu_menge_kg > 0:
+            heu_pos = heu_als_position(heu_qualitaet, heu_menge_kg)
+            tm_heu = heu_menge_kg * (1 - heu_pos.wassergehalt_pct / 100)
+            heu_energie_mj = tm_heu * heu_pos.energie_mj_me
+
         # Vorschläge berechnen
         self._vorschlaege, self._anpassungen = generiere_vorschlaege(
-            ist, bedarf, heu_menge_kg
+            ist, bedarf, heu_menge_kg, heu_energie_mj
         )
 
         self.setWindowTitle(f"Optimierungsassistent – {pferd.get('name', '')}")

@@ -3,8 +3,11 @@ Nährstoffbedarfsberechnung nach GfE (Gesellschaft für Ernährungsphysiologie)
 Empfehlungen zur Energie- und Nährstoffversorgung der Pferde, 6. Auflage
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -31,6 +34,8 @@ class PferdeParameter:
     override_nsc_max_pct: Optional[float] = None
     override_begruendung: Optional[str]   = None
     raufutter_min_kg:     Optional[float] = None   # Verhaltensminimum Raufutter
+    weide_typ:     str   = "Kein_Weidegang"  # Kein_Weidegang | Paddock | Weidegang
+    weide_stunden: float = 0.0               # Stunden/Tag (nur bei Weidegang relevant)
 
 
 @dataclass
@@ -72,6 +77,10 @@ class Bedarfswerte:
     stärke_max_pct: Optional[float] = None
     trockenmasse_kg: float = 0.0         # empfohlene TS-Aufnahme/Tag
     trockenmasse_quelle: str = "GfE Nährstoffbedarf"  # oder "Verhaltensminimum"
+
+    # Weide-Zusatzinfo (kein GfE-Bedarf, nur Hinweis)
+    weide_nsc_hinweis_g: float = 0.0
+    weide_warnung: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -382,6 +391,18 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         if raufutter_ts > b.trockenmasse_kg:
             b.trockenmasse_kg = raufutter_ts
             b.trockenmasse_quelle = "Verhaltensminimum"
+
+    # ----------------------------------------------------------------
+    # 10. WEIDE — NSC-Schätzung aus Weidestunden
+    # Faustregel: Weidegras enthält ~20% NSC in der TS, ca. 2 kg TS/h
+    # ----------------------------------------------------------------
+    if p.weide_typ == "Weidegang" and p.weide_stunden > 0:
+        b.weide_nsc_hinweis_g = p.weide_stunden * 2.0 * 0.20 * 1000  # g NSC
+        b.weide_warnung = any(d in p.diagnosen for d in
+                               ("EMS", "Cushing", "Hufrehe", "PSSM1"))
+    else:
+        b.weide_nsc_hinweis_g = 0.0
+        b.weide_warnung = False
 
     return b
 
