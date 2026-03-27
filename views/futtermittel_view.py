@@ -419,29 +419,55 @@ class MischfutterDialog(QDialog):
         eg = QGridLayout(ergebnis_group)
         eg.setSpacing(6)
         self._ergebnis_labels = {}
-        felder_anzeige = [
-            ("wassergehalt_pct", "Wassergehalt (%)"),
-            ("energie_mj_me",   "Energie (MJ ME/kg TS)"),
-            ("rohprotein_pct",  "Rohprotein (%)"),
-            ("rohfett_pct",     "Rohfett (%)"),
-            ("rohfaser_pct",    "Rohfaser (%)"),
-            ("staerke_pct",     "Stärke (%)"),
-            ("zucker_pct",      "Zucker (%)"),
-            ("nsc_pct",         "NSC (Stärke+Zucker %)"),
-            ("calcium_g",       "Calcium (g/kg TS)"),
-            ("phosphor_g",      "Phosphor (g/kg TS)"),
-            ("magnesium_g",     "Magnesium (g/kg TS)"),
-            ("natrium_g",       "Natrium (g/kg TS)"),
-            ("kupfer_mg",       "Kupfer (mg/kg TS)"),
-            ("zink_mg",         "Zink (mg/kg TS)"),
-        ]
-        for i, (key, label) in enumerate(felder_anzeige):
-            row, col = divmod(i, 2)
-            eg.addWidget(QLabel(label + ":"), row, col * 2)
+
+        def _abschnitt(titel, zeile):
+            lbl = QLabel(titel)
+            lbl.setStyleSheet("font-weight: bold; color: #555; margin-top: 4px;")
+            eg.addWidget(lbl, zeile, 0, 1, 4)
+            return zeile + 1
+
+        def _feld(key, label, zeile, spalte):
+            eg.addWidget(QLabel(label + ":"), zeile, spalte * 2)
             val_lbl = QLabel("–")
             val_lbl.setObjectName("info_label")
-            eg.addWidget(val_lbl, row, col * 2 + 1)
+            eg.addWidget(val_lbl, zeile, spalte * 2 + 1)
             self._ergebnis_labels[key] = val_lbl
+
+        r = 0
+        r = _abschnitt("Grundnährstoffe", r)
+        _feld("wassergehalt_pct", "Wassergehalt (%)",      r, 0)
+        _feld("energie_mj_me",   "Energie (MJ ME/kg TS)", r, 1); r += 1
+        _feld("rohprotein_pct",  "Rohprotein (%)",         r, 0)
+        _feld("lysin_g",         "Lysin (g/kg TS)",        r, 1); r += 1
+        _feld("methionin_g",     "Methionin (g/kg TS)",    r, 0)
+        _feld("rohfett_pct",     "Rohfett (%)",             r, 1); r += 1
+        _feld("rohfaser_pct",    "Rohfaser (%)",            r, 0)
+        _feld("staerke_pct",     "Stärke (%)",              r, 1); r += 1
+        _feld("zucker_pct",      "Zucker (%)",              r, 0)
+        _feld("nsc_pct",         "NSC (Stärke+Zucker %)",  r, 1); r += 1
+
+        r = _abschnitt("Mineralien", r)
+        _feld("calcium_g",   "Calcium (g/kg TS)",   r, 0)
+        _feld("phosphor_g",  "Phosphor (g/kg TS)",  r, 1); r += 1
+        _feld("magnesium_g", "Magnesium (g/kg TS)", r, 0)
+        _feld("natrium_g",   "Natrium (g/kg TS)",   r, 1); r += 1
+        _feld("kalium_g",    "Kalium (g/kg TS)",    r, 0); r += 1
+
+        r = _abschnitt("Spurenelemente", r)
+        _feld("eisen_mg",  "Eisen (mg/kg TS)",  r, 0)
+        _feld("kupfer_mg", "Kupfer (mg/kg TS)", r, 1); r += 1
+        _feld("zink_mg",   "Zink (mg/kg TS)",   r, 0)
+        _feld("mangan_mg", "Mangan (mg/kg TS)", r, 1); r += 1
+        _feld("selen_mg",  "Selen (mg/kg TS)",  r, 0)
+        _feld("jod_mg",    "Jod (mg/kg TS)",    r, 1); r += 1
+        _feld("kobalt_mg", "Kobalt (mg/kg TS)", r, 0); r += 1
+
+        r = _abschnitt("Vitamine", r)
+        _feld("vit_a_ie",   "Vit. A (IE/kg TS)",  r, 0)
+        _feld("vit_d_ie",   "Vit. D (IE/kg TS)",  r, 1); r += 1
+        _feld("vit_e_mg",   "Vit. E (mg/kg TS)",  r, 0)
+        _feld("vit_b1_mg",  "Vit. B1 (mg/kg TS)", r, 1); r += 1
+        _feld("biotin_mcg", "Biotin (µg/kg TS)",  r, 0); r += 1
         layout.addWidget(ergebnis_group)
 
         buttons = QDialogButtonBox(
@@ -465,12 +491,18 @@ class MischfutterDialog(QDialog):
             rp = fm.get("rohprotein_pct")
             self.komp_tabelle.setItem(row, 4, QTableWidgetItem(f"{rp:.1f}" if rp else "–"))
 
+        _fmt = {
+            "vit_a_ie": ".0f", "vit_d_ie": ".0f",
+            "selen_mg": ".3f", "jod_mg": ".3f", "kobalt_mg": ".3f",
+            "biotin_mcg": ".1f",
+        }
         if self._komponenten:
             erg = database.berechne_misch_naehrstoffe(self._komponenten)
             for key, lbl in self._ergebnis_labels.items():
                 v = erg.get(key)
-                if v is not None and v > 0:
-                    lbl.setText(f"{v:.2f}")
+                if v is not None:
+                    fmt = _fmt.get(key, ".2f")
+                    lbl.setText(f"{v:{fmt}}")
                 else:
                     lbl.setText("–")
         else:
