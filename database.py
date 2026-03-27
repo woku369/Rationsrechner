@@ -147,15 +147,21 @@ def init_db():
                 (biotin_wert, biotin_name)
             )
         # Migration: Beta-Carotin-Konzentration korrigieren (war 92× zu niedrig)
-        conn.execute("""
-            UPDATE supplement_katalog
-            SET konzentration_je_kg = 55500000.0,
-                hinweis = 'D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. '
-                          'Umrechnung: 1 mg BC × 555 IE/mg (EU-Standard Equiden) = '
-                          '55.500 IE/g = 55.500.000 IE/kg. Vorstufe: Pferd wandelt '
-                          'nach Bedarf um → kein Überdosierungsrisiko bei gesunder Leber.'
-            WHERE name = 'Vitamin A (Beta-Carotin, 10% Pulver)'
-        """)
+        conn.execute(
+            "UPDATE supplement_katalog "
+            "SET konzentration_je_kg = ?, hinweis = ? "
+            "WHERE name = ?",
+            (
+                55_500_000.0,
+                (
+                    "D-Beta-Carotin; 10% Konzentration -> 100 mg BC/g Pulver. "
+                    "Umrechnung: 1 mg BC x 555 IE/mg (EU-Standard Equiden) = "
+                    "55.500 IE/g = 55.500.000 IE/kg. Vorstufe: Pferd wandelt "
+                    "nach Bedarf um -> kein Ueberdosierungsrisiko bei gesunder Leber."
+                ),
+                "Vitamin A (Beta-Carotin, 10% Pulver)",
+            )
+        )
         # Duplikat-Bereinigung: Rapsöl (hersteller IS NULL) — entstand durch _exists()-Bug
         conn.execute("""
             DELETE FROM futtermittel
