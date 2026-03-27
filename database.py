@@ -129,6 +129,15 @@ def init_db():
 
         # Testdatensätze bereinigen
         conn.execute("DELETE FROM futtermittel WHERE name LIKE '__TEST%'")
+        # Duplikat-Bereinigung: Rapsöl (hersteller IS NULL) — entstand durch _exists()-Bug
+        conn.execute("""
+            DELETE FROM futtermittel
+            WHERE name='Rapsöl' AND hersteller IS NULL
+            AND id NOT IN (
+                SELECT MIN(id) FROM futtermittel
+                WHERE name='Rapsöl' AND hersteller IS NULL
+            )
+        """)
         _seed_stammdaten(conn)
         _seed_markenfuttermittel(conn)
         _seed_supplement_katalog(conn)           # Erstbefüllung
@@ -563,11 +572,17 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
      Rohstoffe:          Rapsöl
     """
 
-    def _exists(name: str, hersteller: str) -> bool:
-        row = conn.execute(
-            "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
-            (name, hersteller)
-        ).fetchone()
+    def _exists(name: str, hersteller) -> bool:
+        if hersteller is None:
+            row = conn.execute(
+                "SELECT id FROM futtermittel WHERE name=? AND hersteller IS NULL LIMIT 1",
+                (name,)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
+                (name, hersteller)
+            ).fetchone()
         return row is not None
 
     jetzt = datetime.now().isoformat()

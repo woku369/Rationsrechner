@@ -203,8 +203,10 @@ class PferdDialog(QDialog):
         self.weide_stunden_spin.setEnabled(akt_weide == "Weidegang")
         weide_lo.addWidget(self.weide_stunden_spin)
         form.addRow("Weide:", weide_lo)
+        self.geschlecht_combo = QComboBox()
         self.geschlecht_combo.addItems(GESCHLECHTER)
-        idx_g = GESCHLECHTER.index(self.pferd.get("geschlecht", "Stute"))
+        gespeichertes_geschlecht = self.pferd.get("geschlecht") or "Stute"
+        idx_g = GESCHLECHTER.index(gespeichertes_geschlecht) if gespeichertes_geschlecht in GESCHLECHTER else 0
         self.geschlecht_combo.setCurrentIndex(idx_g)
         form.addRow("Geschlecht:", self.geschlecht_combo)
 
