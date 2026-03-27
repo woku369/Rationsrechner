@@ -129,6 +129,33 @@ def init_db():
 
         # Testdatensätze bereinigen
         conn.execute("DELETE FROM futtermittel WHERE name LIKE '__TEST%'")
+        # Migration: Biotin-Werte für Rohstoffe ergänzen (waren alle 0)
+        # Quelle: DLG-Futterwerttabellen für Pferde
+        for (biotin_name, biotin_wert) in [
+            ("Hafer (gequetscht)",              250.0),
+            ("Gerste (gequetscht)",             100.0),
+            ("Weizen (gequetscht)",              80.0),
+            ("Sonnenblumenkerne (geschält)",     65.0),
+            ("Sonnenblumenkerne (ungeschält)",   50.0),
+            ("Leinsamen (geschrotet)",          150.0),
+            ("Futterhanf (Samen)",              100.0),
+            ("Karotten (frisch)",                25.0),
+        ]:
+            conn.execute(
+                "UPDATE futtermittel SET biotin_mcg = ? "
+                "WHERE name = ? AND (biotin_mcg IS NULL OR biotin_mcg = 0)",
+                (biotin_wert, biotin_name)
+            )
+        # Migration: Beta-Carotin-Konzentration korrigieren (war 92× zu niedrig)
+        conn.execute("""
+            UPDATE supplement_katalog
+            SET konzentration_je_kg = 55500000.0,
+                hinweis = 'D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. '
+                          'Umrechnung: 1 mg BC × 555 IE/mg (EU-Standard Equiden) = '
+                          '55.500 IE/g = 55.500.000 IE/kg. Vorstufe: Pferd wandelt '
+                          'nach Bedarf um → kein Überdosierungsrisiko bei gesunder Leber.'
+            WHERE name = 'Vitamin A (Beta-Carotin, 10% Pulver)'
+        """)
         # Duplikat-Bereinigung: Rapsöl (hersteller IS NULL) — entstand durch _exists()-Bug
         conn.execute("""
             DELETE FROM futtermittel
@@ -1204,10 +1231,12 @@ _ALLE_SUPPLEMENTE = [
 
     # ── Vitamin A ──
     ("Vitamin A (Beta-Carotin, 10% Pulver)", "Vitamin", "vit_a_ie", "IE",
-     600_000.0, 30_000.0, 1,
-     "Beta-Carotin als Vorstufe; wird vom Pferd bei Bedarf in Vit. A umgewandelt → "
-     "kein Überdosierungsrisiko bei gesunder Leber! 10% = 100mg BC/g → ~10.000 IE/g. "
-     "Natürliche Quelle: Frischgras/Karotten. Bei Stallhaltung oft mangelhaft."),
+     55_500_000.0, 30_000.0, 1,
+     "D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. "
+     "Umrechnung: 1 mg BC × 555 IE/mg (EU-Standard Equiden) = 55.500 IE/g "
+     "= 55.500.000 IE/kg. Vorstufe: Pferd wandelt nach Bedarf um → kein "
+     "Überdosierungsrisiko bei gesunder Leber. "
+     "GfE: 44 IE/kg KGW/Tag; Freilandpferde meist ausreichend versorgt."),
     ("Vitamin A (Retinylacetat, 500.000 IE/g)", "Vitamin", "vit_a_ie", "IE",
      500_000_000.0, 30_000.0, 0,
      "Retinylacetat; synthetisch; direkte Vit. A-Form. GfE: 60 IE/kg KGW/Tag. "

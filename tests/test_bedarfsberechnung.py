@@ -111,6 +111,19 @@ def test_kein_weide_hinweis_bei_paddock():
     assert b.weide_warnung is False
 
 
+# ── Biotin-Regression (BUG-03) ───────────────────────────────────────────────
+def test_biotin_koeffizient_korrekt():
+    """BUG-03 Regression: Koeffizient 3.0 × KGW, nicht 0.16."""
+    b = berechne_bedarf(make_pferd(gewicht_kg=500))
+    assert 1400 <= b.biotin_mcg <= 1600   # 3.0 × 500 = 1500 µg ± 100
+
+
+def test_biotin_hufrehe_min_20000():
+    """Hufrehe-Minimum für Biotin bleibt bei 20.000 µg."""
+    b = berechne_bedarf(make_pferd(diagnosen=["Hufrehe"]))
+    assert b.biotin_mcg >= 20000
+
+
 # ── Diagnosekombinations-Regressionen (BUG-D01 / BUG-D02 / BUG-D04) ─────────
 def test_pssm1_pssm2mim_staerke_limit_5():
     """BUG-D01 Regression: strengstes Limit gewinnt."""

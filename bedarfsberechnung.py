@@ -339,7 +339,10 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei Myopathie
 
     b.vit_b1_mg  = 0.030 * kgw
-    b.biotin_mcg = 0.16 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
+    # Kein GfE-Mindestbedarf für gesunde Pferde (Darmsynthese);
+    # Koeffizient 3.0 × KGW = 1.5 mg/Tag als praxisnahe Vergleichsbasis.
+    # Therapeutisch bei Huf-/Hufhorn-Problemen: mind. 20.000 µg = 20 mg/Tag.
+    b.biotin_mcg = 3.0 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
 
     # ----------------------------------------------------------------
     # 7. SENIOREN-ANPASSUNG (> 20 Jahre)

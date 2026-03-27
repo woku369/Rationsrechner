@@ -271,4 +271,5 @@ def heu_als_position(qualitaet: dict, menge_kg: float,
         vit_e_mg        = 20.0,    # konservativ (gelagertes Heu), Frischheu bis 40 mg/kg TS
         vit_a_ie        = 1500.0,  # DLG-Mittelwert Wiesenheu 800–2500 IE/kg TS;
                                    # nach 6 Mon. Lagerung ggf. unter 1000 IE/kg TS
+        biotin_mcg      = 150.0,   # DLG: 100–300 µg/kg TS, konservativer Mittelwert
     )
