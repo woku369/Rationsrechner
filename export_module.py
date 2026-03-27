@@ -1150,9 +1150,9 @@ def export_stallzettel_pdf(
             p_gabe  = menge / max(mal, 1)
             kf_daten.append([
                 fname,
-                f"{menge:.0f} g",
+                f"{menge * 1000:.0f} g",
                 str(mal),
-                f"{p_gabe:.0f} g",
+                f"{p_gabe * 1000:.0f} g",
             ])
         kf_ts = TableStyle([
             ("BACKGROUND",    (0, 0), (-1, 0), colors.HexColor("#4A7C9E")),
@@ -1194,7 +1194,7 @@ def export_stallzettel_pdf(
     felder = [
         ("Energie",     "MJ DE/Tag", bedarf.energie_mj if bedarf else None,
                                      ist.energie_mj    if ist    else None),
-        ("Rohprotein",  "g/Tag",     bedarf.rohprotein_g if bedarf else None,
+        ("Rohprotein",  "g/Tag",     bedarf.rp_g if bedarf else None,
                                      ist.rohprotein_g    if ist    else None),
         ("Calcium",     "g/Tag",     bedarf.calcium_g if bedarf else None,
                                      ist.calcium_g    if ist    else None),

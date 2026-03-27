@@ -1172,7 +1172,7 @@ class RationsView(QWidget):
                 from export_module import export_stallzettel_pdf
                 export_stallzettel_pdf(
                     pferd=self._aktuelles_pferd,
-                    positionen=self._letzte_positionen,
+                    positionen=self._rations_positionen,
                     heu_menge=self.heu_menge.value(),
                     heu_qualitaet=self.heu_combo.currentData(),
                     heu_verlust_pct=self.heu_verlust_spin.value(),
