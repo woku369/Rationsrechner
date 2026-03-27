@@ -1106,6 +1106,25 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
         if not _exists(eintrag[0], eintrag[1]):
             conn.execute(INSERT_SQL, eintrag)
 
+    # ==================================================================
+    # FEHLENDE ROHSTOFFE (nachträglich ergänzt – waren bei DB-Ersterstellung
+    # noch nicht im Seeding; _exists() verhindert Duplikate)
+    # ==================================================================
+    if not _exists("Sonnenblumenkerne (ungeschält)", None):
+        conn.execute(INSERT_SQL, (
+            # name, hersteller, kategorie, typ, wasser%
+            "Sonnenblumenkerne (ungeschält)", None, "Rohstoff", "Ölsaat", 8.0,
+            # energie, rp%, lysin, meth, fett%, faser%, stärke%, zucker%, nsc%
+            14.0, 15.0, 5.0, 3.5, 30.0, 27.0, 3.0, 2.0, 5.0,
+            # Ca, P, Mg, Na, K
+            3.0, 5.5, 3.5, 0.3, 7.5,
+            # Fe, Cu, Zn, Mn, Se, J
+            50, 15, 45, 20, 0.05, 0.05,
+            # VitA, VitD, VitE, B1, Biotin
+            0, 0, 25.0, 1.5, 50.0,
+            "DLG-Futterwerttabelle",
+        ))
+
 
 # ---------------------------------------------------------------------------
 # Vollständige Supplement-Einträge (organisch bevorzugt, anorganisch als Option)
