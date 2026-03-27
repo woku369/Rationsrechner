@@ -253,6 +253,7 @@ def heu_als_position(qualitaet: dict, menge_kg: float,
         energie_mj_me   = e_mitte,
         rohprotein_pct  = rp_mitte,
         lysin_g         = rp_mitte * 0.038,    # Lysin ~3,8% vom RP bei Heu
+        methionin_g     = rp_mitte * 0.013,    # Methionin ~1,3% vom RP bei Heu
         rohfaser_pct    = 30.0,
         zucker_pct      = zs_max * 0.6,
         staerke_pct     = zs_max * 0.2,

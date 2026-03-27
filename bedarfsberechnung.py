@@ -383,6 +383,8 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         b.rp_g = p.override_rp_g
     if p.override_selen_mg is not None:
         b.selen_mg = p.override_selen_mg
+    # HINWEIS: Override überschreibt auch diagnosebasierte Limits (PSSM1 etc.)
+    # Nur verwenden wenn Tierarzt explizit anderen Wert vorgibt.
     if p.override_nsc_max_pct is not None:
         b.nsc_max_pct = p.override_nsc_max_pct
 

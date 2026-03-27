@@ -109,3 +109,22 @@ def test_kein_weide_hinweis_bei_paddock():
     b = berechne_bedarf(p)
     assert b.weide_nsc_hinweis_g == 0.0
     assert b.weide_warnung is False
+
+
+# ── Diagnosekombinations-Regressionen (BUG-D01 / BUG-D02 / BUG-D04) ─────────
+def test_pssm1_pssm2mim_staerke_limit_5():
+    """BUG-D01 Regression: strengstes Limit gewinnt."""
+    b = berechne_bedarf(make_pferd(diagnosen=["PSSM1", "PSSM2_MIM"]))
+    assert b.stärke_max_pct == 5.0
+
+
+def test_pssm1_hufrehe_staerke_limit_5():
+    """BUG-D02 Regression: Hufrehe überschreibt PSSM1-Limit nicht."""
+    b = berechne_bedarf(make_pferd(diagnosen=["PSSM1", "Hufrehe"]))
+    assert b.stärke_max_pct == 5.0
+
+
+def test_pssm2_mim_vit_e_min_2000():
+    """BUG-D04 Regression: Vit-E-Zuschlag bei PSSM2_MIM."""
+    b = berechne_bedarf(make_pferd(diagnosen=["PSSM2_MIM"]))
+    assert b.vit_e_mg >= 2000
