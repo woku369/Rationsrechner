@@ -18,6 +18,8 @@ a = Analysis(
         (os.path.join(PROJECT_DIR, 'views'), 'views'),
         # Seed-Datenbank (nur Stammdaten; Benutzerdaten landen in APPDATA)
         (os.path.join(PROJECT_DIR, 'rationsrechner.db'), '.'),
+        # Bedienungsanleitung (für den Anleitung-Tab)
+        (os.path.join(PROJECT_DIR, 'ANLEITUNGEN.md'), '.'),
     ],
     hiddenimports=[
         # Eigene Module – werden per lazy import (innerhalb von Funktionen)
@@ -26,6 +28,8 @@ a = Analysis(
         'database',
         'bedarfsberechnung',
         'optimierung',
+        'validierung',
+        'ocr_import',   # OCR-Modul (easyocr/cv2 optional – ImportError wird abgefangen)
         # PyQt6-Extras
         'PyQt6.sip',
         'PyQt6.QtPrintSupport',

@@ -40,6 +40,7 @@ from views.futtermittel_view import FuttermittelView
 from views.rations_view import RationsView
 from views.dashboard_view import DashboardView
 from views.supplement_view import SupplementView
+from views.anleitungen_view import AnleitungenView
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +248,7 @@ class MainWindow(QMainWindow):
             "futtermittel": FuttermittelView(),
             "supplemente":  SupplementView(),
             "ration":       RationsView(),
+            "anleitung":    AnleitungenView(),
         }
 
         for v in self.views.values():
@@ -292,6 +294,7 @@ class MainWindow(QMainWindow):
             ("futtermittel", "Futtermittel",    "◈"),
             ("supplemente",  "Supplemente",     "✦"),
             ("ration",       "Rationsrechner",  "⊕"),
+            ("anleitung",    "Anleitung",       "❓"),
         ]
 
         layout.addSpacing(10)
@@ -320,7 +323,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(erh_btn)
 
         # Versions-Info
-        version_label = QLabel("v0.5 | GfE-Standard")
+        version_label = QLabel("v0.6 | GfE-Standard")
         version_label.setStyleSheet("color: #5A7499; font-size: 10px; padding: 10px 20px;")
         layout.addWidget(version_label)
 
