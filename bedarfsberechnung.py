@@ -25,7 +25,9 @@ class PferdeParameter:
     traechtigkeit: int = 0           # 0 = nein, 1..11 = Trächtigkeitsmonat
     laktation: int = 0               # 0 = nein, 1..6 = Laktationsmonat
     diagnosen: list = field(default_factory=list)
-        # mögliche Werte: EMS, Cushing, PSSM1, PSSM2, MIM, Hufrehe, COPD
+        # mögliche Werte: EMS, Cushing, PSSM1, PSSM2_MIM, Hufrehe, COPD
+        # PSSM2_MIM = klinischer Verdacht Muskelerkrankung / PSSM2 histopathol. / MFM
+        # PSSM1     = GYS1-Gentest positiv (einzig valider nicht-invasiver Test)
 
     # Individuelle Overrides (None = GfE-Standard)
     override_energie_mj:  Optional[float] = None
@@ -318,8 +320,8 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         b.zink_mg    *= 1.30
         b.mangan_mg  *= 1.25
 
-    # MIM: erhöhter Vit-E und Se-Bedarf
-    if "MIM" in p.diagnosen or "PSSM2" in p.diagnosen:
+    # PSSM2_MIM: erhöhter Vit-E und Se-Bedarf
+    if "PSSM2_MIM" in p.diagnosen:
         b.selen_mg   *= 1.50
         b.kupfer_mg  *= 1.20
 
@@ -333,8 +335,8 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     if p.nutzung in ("Mittlere_Arbeit", "Schwere_Arbeit"):
         b.vit_e_mg *= 2.0
 
-    if "MIM" in p.diagnosen:
-        b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei MIM
+    if "PSSM2_MIM" in p.diagnosen:
+        b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei Myopathie
 
     b.vit_b1_mg  = 0.030 * kgw
     b.biotin_mcg = 0.16 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
@@ -354,24 +356,23 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
 
     # ----------------------------------------------------------------
     # 8. SONDERGRENZEN bei Erkrankungen
+    # NSC-/Stärke-Limits sammeln; min() = restriktivster Wert gewinnt (BUG-D01/D02)
     # ----------------------------------------------------------------
+    _nsc: list = []
+    _st:  list = []
+
     if any(d in p.diagnosen for d in ("EMS", "Cushing")):
-        b.nsc_max_pct = 10.0    # max. 10% NSC der TS
-        b.stärke_max_pct = 8.0
-
+        _nsc.append(10.0); _st.append(8.0)
     if "PSSM1" in p.diagnosen:
-        b.nsc_max_pct = 10.0
-        b.stärke_max_pct = 5.0   # sehr strikt bei PSSM Typ 1
-
-    if "PSSM2" in p.diagnosen or "MIM" in p.diagnosen:
-        b.nsc_max_pct = 15.0
-        b.stärke_max_pct = 10.0
-
-    # Hufrehe: NSC-Limit identisch zu EMS (Hauptrisikofaktor: Zuckerzufuhr)
+        _nsc.append(10.0); _st.append(5.0)   # strengstes Stärke-Limit
+    if "PSSM2_MIM" in p.diagnosen:
+        _nsc.append(15.0); _st.append(10.0)
     if "Hufrehe" in p.diagnosen:
-        b.nsc_max_pct = 10.0
-        b.stärke_max_pct = 8.0
+        _nsc.append(10.0); _st.append(8.0)
         b.biotin_mcg = max(b.biotin_mcg, 20000)  # Biotinbedarf bei Hufproblemen
+
+    if _nsc: b.nsc_max_pct    = min(_nsc)
+    if _st:  b.stärke_max_pct = min(_st)
 
     # ----------------------------------------------------------------
     # 9. INDIVIDUELLE OVERRIDES (überschreiben GfE-Berechnung)

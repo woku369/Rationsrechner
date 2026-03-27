@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 import database
+from validierung import validiere_pferd
 
 
 WEIDE_TYPEN = ["Kein_Weidegang", "Paddock", "Weidegang"]
@@ -20,8 +21,21 @@ WEIDE_LABEL = {
 }
 
 
-DIAGNOSEN_LISTE = ["EMS", "Cushing", "PSSM1", "PSSM2", "MIM",
+DIAGNOSEN_LISTE = ["EMS", "Cushing", "PSSM1", "PSSM2_MIM",
                    "Hufrehe", "COPD"]
+
+# Anzeigenamen für Diagnose-Checkboxen (DB-Key → Label)
+DIAGNOSEN_LABELS = {
+    "PSSM2_MIM": "PSSM2 / Myopathie (Verdacht)",
+}
+DIAGNOSEN_TOOLTIPS = {
+    "PSSM2_MIM": (
+        "Umfasst: klinischen Verdacht auf Muskelerkrankung, PSSM2 nach "
+        "Histopathologie, MFM/MIM-Diagnose.\n"
+        "PSSM2-Gentests (P-Varianten) gelten wissenschaftlich als nicht valide "
+        "(EVJ 2020/2022).\nDiagnosesicherheit liegt beim Tierarzt."
+    ),
+}
 
 
 # Format: (Anzeigename, wählbar)
@@ -220,7 +234,10 @@ class PferdDialog(QDialog):
 
         self.diag_checks = {}
         for d in DIAGNOSEN_LISTE:
-            cb = QCheckBox(d)
+            label = DIAGNOSEN_LABELS.get(d, d)
+            cb = QCheckBox(label)
+            if d in DIAGNOSEN_TOOLTIPS:
+                cb.setToolTip(DIAGNOSEN_TOOLTIPS[d])
             cb.setChecked(d in aktive_diag)
             diag_layout.addWidget(cb)
             self.diag_checks[d] = cb
@@ -283,6 +300,18 @@ class PferdDialog(QDialog):
 
         diagnosen = [d for d, cb in self.diag_checks.items() if cb.isChecked()]
 
+        # PSSM1 und PSSM2_MIM schließen sich gegenseitig aus (GYS1-Logik)
+        if "PSSM1" in diagnosen and "PSSM2_MIM" in diagnosen:
+            QMessageBox.warning(
+                self, "Diagnose-Kombination ungültig",
+                "PSSM1 und PSSM2 / Myopathie schliessen sich aus:\n\n"
+                "PSSM1 = GYS1-Mutation nachgewiesen (positiver Gentest)\n"
+                "PSSM2 = GYS1-Mutation ausgeschlossen\n\n"
+                "Bitte nur eine der beiden Diagnosen eintragen.\n"
+                "Bei Unsicherheit: Tierarzt konsultieren."
+            )
+            return
+
         daten = {
             "kunde_id":             self.kunde_id,
             "name":                 self.name_edit.text().strip(),
@@ -305,6 +334,23 @@ class PferdDialog(QDialog):
 
         if self.pferd.get("id"):
             daten["id"] = self.pferd["id"]
+
+        # Plausibilitätsprüfung (biologisch unmöglich / klinisch bedenklich)
+        warnungen = validiere_pferd(daten)
+        if warnungen:
+            from PyQt6.QtWidgets import QMessageBox as _MB
+            msg = _MB(self)
+            msg.setWindowTitle("Eingabe prüfen")
+            msg.setIcon(_MB.Icon.Warning)
+            msg.setText("Folgende Eingaben scheinen unplausibel:")
+            msg.setInformativeText("\n".join(f"• {w}" for w in warnungen))
+            msg.setDetailedText("Das Pferd wird trotzdem gespeichert, "
+                                "wenn Sie auf 'Trotzdem speichern' klicken.")
+            ok_btn  = msg.addButton("Trotzdem speichern", _MB.ButtonRole.AcceptRole)
+            abb_btn = msg.addButton("Abbrechen",          _MB.ButtonRole.RejectRole)
+            msg.exec()
+            if msg.clickedButton() == abb_btn:
+                return
 
         database.speichere_pferd(daten)
         self.accept()

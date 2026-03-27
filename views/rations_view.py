@@ -767,7 +767,7 @@ class RationsView(QWidget):
         self._befuelle_vergleich(bedarf, ist, diff)
 
         # Warnungen + Steuerpunkt-Hinweise
-        hinweise = self._baue_steuerpunkt_hinweise(bedarf, ist, diff, positionen)
+        hinweise = self._baue_steuerpunkt_hinweise(bedarf, ist, diff, positionen, diag)
 
         # Weide-NSC-Warnung
         if bedarf.weide_warnung and bedarf.weide_nsc_hinweis_g > 0:
@@ -815,7 +815,7 @@ class RationsView(QWidget):
     # Steuerpunkt-Analyse (Überschreitungen)
     # ----------------------------------------------------------------
 
-    def _baue_steuerpunkt_hinweise(self, bedarf, ist, diff, positionen) -> list[str]:
+    def _baue_steuerpunkt_hinweise(self, bedarf, ist, diff, positionen, diag=None) -> list[str]:
         """
         Analysiert Über- und Unterversorgungen und gibt strukturierte HTML-Hinweise zurück.
         Identifiziert den Hauptverursacher und berechnet eine konkrete Mengenempfehlung.
@@ -971,6 +971,18 @@ class RationsView(QWidget):
                 f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i><br>"
                 f"&nbsp;&nbsp;→ Stärkereiche Futtermittel (Getreide, Kraftfutter) reduzieren")
 
+        # ── Kalium (EMS/PPID) ───────────────────────────────────────
+        kalium_ist = getattr(ist, "kalium_g", 0.0) or 0.0
+        kalium_bed = getattr(bedarf, "kalium_g", 0.0) or 0.0
+        _diag = diag or []
+        if kalium_bed > 0 and kalium_ist > kalium_bed * 2.5:
+            if any(d in _diag for d in ("EMS", "Cushing")):
+                hinweise.append(
+                    f"<b>ℹ Kalium stark erhöht ({kalium_ist:.0f} g/Tag, "
+                    f"Bedarf {kalium_bed:.0f} g/Tag)</b><br>"
+                    f"&nbsp;&nbsp;Bei EMS/PPID: K:Mg-Verhältnis beachten. "
+                    f"Weidegras und Heu oft kaliumreich.")
+
         return hinweise
 
     # ----------------------------------------------------------------
@@ -993,6 +1005,7 @@ class RationsView(QWidget):
             ("Phosphor",     "g/Tag",   bedarf.phosphor_g,      ist.phosphor_g),
             ("Magnesium",    "g/Tag",   bedarf.magnesium_g,     ist.magnesium_g),
             ("Natrium",      "g/Tag",   bedarf.natrium_g,       ist.natrium_g),
+            ("Kalium",       "g/Tag",   bedarf.kalium_g,        ist.kalium_g),
             (None, None, None, None),
             ("Kupfer",       "mg/Tag",  bedarf.kupfer_mg,       ist.kupfer_mg),
             ("Zink",         "mg/Tag",  bedarf.zink_mg,         ist.zink_mg),
