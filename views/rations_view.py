@@ -683,15 +683,24 @@ class RationsView(QWidget):
     def _oeffne_timeline(self):
         if not self._aktuelles_pferd:
             return
-        from views.timeline_view import TimelineDialog
-        dlg = TimelineDialog(
-            pferd  = self._aktuelles_pferd,
-            saison = self._aktueller_saison,
-            parent = self,
-        )
-        dlg.exec()
-        if hasattr(dlg, 'gewaehlte_ration_id') and dlg.gewaehlte_ration_id:
-            self._lade_ration_aus_id(dlg.gewaehlte_ration_id)
+        try:
+            from views.timeline_view import TimelineDialog
+            dlg = TimelineDialog(
+                pferd  = self._aktuelles_pferd,
+                saison = self._aktueller_saison,
+                parent = self,
+            )
+            dlg.exec()
+            if hasattr(dlg, 'gewaehlte_ration_id') and dlg.gewaehlte_ration_id:
+                self._lade_ration_aus_id(dlg.gewaehlte_ration_id)
+        except Exception as e:
+            import traceback
+            log.exception("Timeline-Dialog fehlgeschlagen")
+            QMessageBox.critical(
+                self, "Fehler in Timeline",
+                f"Die Timeline konnte nicht geöffnet werden:\n\n"
+                f"{type(e).__name__}: {e}\n\n"
+                f"Details wurden in die Fehlerprotokolldatei geschrieben.")
 
     def _lade_ration_aus_id(self, ration_id: int):
         """Lädt eine beliebige Ration (Ist/Plan/Archiv) in den Rationsrechner."""

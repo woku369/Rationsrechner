@@ -390,8 +390,38 @@ def _setup_logging():
     logging.getLogger(__name__).info("Rationsrechner gestartet")
 
 
+def _install_exception_hook():
+    """
+    Fängt unbehandelte Ausnahmen ab, schreibt sie ins Log und zeigt
+    einen Fehlerdialog statt stillem App-Absturz.
+    Besonders wichtig für PyInstaller --windowed (kein Konsolenfenster).
+    """
+    _log = logging.getLogger("uncaught")
+
+    def _hook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        import traceback
+        tb_str = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        _log.error("Unbehandelte Ausnahme:\n%s", tb_str)
+        try:
+            from PyQt6.QtWidgets import QMessageBox
+            box = QMessageBox()
+            box.setWindowTitle("Fehler")
+            box.setIcon(QMessageBox.Icon.Critical)
+            box.setText(f"Ein unerwarteter Fehler ist aufgetreten:\n\n{exc_type.__name__}: {exc_value}")
+            box.setDetailedText(tb_str)
+            box.exec()
+        except Exception:
+            pass
+
+    sys.excepthook = _hook
+
+
 def main():
     _setup_logging()
+    _install_exception_hook()
     # Datenbank initialisieren
     database.init_db()
 
