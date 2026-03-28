@@ -1,5 +1,5 @@
 @echo off
-REM Gurktaler Pferdefutter-Rationsrechner
+REM Rationsrechner für Pferde
 REM Launcher: Wechselt auf lokales Laufwerk, dann startet die App
 
 SET APP_DIR=\\100.121.103.107\Gurktaler Daten\Rationsrechner

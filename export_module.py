@@ -1096,7 +1096,7 @@ def export_stallzettel_pdf(
     story.append(Paragraph(f"Stallzettel – {name}", s_titel))
     story.append(Paragraph(
         f"Datum: {datum}  |  Gewicht: {gewicht} kg  |  "
-        f"Rationsrechner Gurktaler Reit- und Fahrsport",
+        f"Rationsrechner für Pferde",
         s_sub))
     story.append(HRFlowable(width="100%", thickness=1,
                             color=DUNKELBLAU, spaceAfter=4*mm))
@@ -1243,7 +1243,7 @@ def export_stallzettel_pdf(
                             color=colors.HexColor("#CCCCCC")))
     story.append(Spacer(1, 5*mm))
     story.append(Paragraph(
-        "Erstellt mit Gurktaler Rationsrechner  •  Nur für den internen Gebrauch",
+        "Erstellt mit Rationsrechner für Pferde  •  Nur für den internen Gebrauch",
         s_klein))
 
     doc.build(story)

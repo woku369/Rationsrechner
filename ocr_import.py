@@ -100,7 +100,7 @@ FELD_MAPPING = {
     r"zucker|sugar": "zucker_pct",
 
     # Mineralstoffe
-    r"calcium|ca\b": "calcium_g",
+    r"calcium|kalzium|ca\b": "calcium_g",
     r"phosphor|phosphorus|p\b": "phosphor_g",
     r"magnesium|mg\b": "magnesium_g",
     r"natrium|sodium|na\b": "natrium_g",
@@ -145,11 +145,15 @@ def extrahiere_naehrwerte(text: str) -> dict:
     """
     Analysiert OCR-Text und extrahiert Nährwerte.
     Gibt ein Dict mit Feldnamen → Wert zurück.
+
+    Besonderheit Energie: Der Wert "X,XX MJ/kg" steht auf Etiketten häufig
+    auf der Folgezeile nach "umsetzbare Energie". Daher wird beim Energie-
+    Schlüsselwort auch die nächste Zeile nach einer Zahl durchsucht.
     """
     ergebnis = {}
     zeilen = text.split("\n")
 
-    for zeile in zeilen:
+    for idx, zeile in enumerate(zeilen):
         zeile_lower = zeile.lower().strip()
         if not zeile_lower:
             continue
@@ -166,8 +170,17 @@ def extrahiere_naehrwerte(text: str) -> dict:
 
         # Zahlenwert aus Zeile extrahieren
         # Sucht Muster wie: 12.5, 12,5, 1.500, 1500
-        zahlen = re.findall(r"(\d+[.,]\d+|\d+)\s*(g/kg|mg/kg|%|ie/kg|iu/kg|g/100g|mg/100g|mj|ie)?",
-                            zeile_lower)
+        # Bei Energie: auch Folgezeile prüfen (Label-Layout: Begriff / Wert getrennt)
+        such_zeilen = [zeile_lower]
+        if feld == "energie_mj_me" and idx + 1 < len(zeilen):
+            such_zeilen.append(zeilen[idx + 1].lower().strip())
+
+        zahlen = []
+        for sz in such_zeilen:
+            zahlen = re.findall(r"(\d+[.,]\d+|\d+)\s*(g/kg|mg/kg|%|ie/kg|iu/kg|g/100g|mg/100g|mj|ie)?",
+                                sz)
+            if zahlen:
+                break
 
         for zahl_str, einheit in zahlen:
             try:

@@ -1,7 +1,7 @@
 @echo off
 REM ============================================================
 REM  Gurktaler Pferdefutter-Rationsrechner
-REM  Startskript fuer \\ds124-rockingk
+REM  Startskript fuer \\100.121.103.107
 REM  Hinweis: Fuer lautlosen Doppelklick-Start "Rationsrechner starten.vbs" verwenden
 REM ============================================================
 
@@ -14,7 +14,7 @@ SET PYTHONHOME=
 SET PYTHONPATH=
 
 REM --- App-Verzeichnis und Skript ---
-SET APP_DIR=\\ds124-rockingk\Gurktaler Daten\Rationsrechner
+SET APP_DIR=\\100.121.103.107\Gurktaler Daten\Rationsrechner
 SET APP_SCRIPT=%APP_DIR%\main.py
 
 REM --- Auf lokales Verzeichnis wechseln (UNC-Pfad als CWD macht Python 3.13+PyQt6 Probleme) ---
@@ -57,7 +57,7 @@ IF NOT EXIST "%APP_SCRIPT%" (
     echo  FEHLER: Hauptskript nicht gefunden:
     echo    %APP_SCRIPT%
     echo.
-    echo  Bitte Netzwerkverbindung zu ds124-rockingk pruefen.
+    echo  Bitte Netzwerkverbindung zu 100.121.103.107 pruefen.
     echo ============================================================
     echo.
     popd

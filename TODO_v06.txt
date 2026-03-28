@@ -1,0 +1,534 @@
+================================================================================
+TODO v0.6 — Nächste Umsetzungsrunde
+================================================================================
+Stand: März 2026 | Basis: v0.5 (alle TODO-01 bis TODO-08 + Bugfix-01/02 erledigt)
+
+Reihenfolge:
+  TODO-09  Diagnose-Konsolidierung       (Code, ~2 h) — VOR Testläufen
+  TODO-10  Kalium im Vergleich           (UI, ~20 min)
+  TODO-11  Validierungsschicht           (neues Modul, ~2 h)
+  TODO-12  test_optimierung.py           (Tests, ~1.5 h)
+  TODO-13  PyInstaller EXE               (Build, ~2 h)
+
+================================================================================
+TODO-09 — Diagnose-Konsolidierung
+================================================================================
+Dateien: bedarfsberechnung.py, views/kunden_view.py (Diagnose-Auswahl)
+Aufwand: ~2 Stunden
+
+HINTERGRUND
+-----------
+PSSM2 und MIM sind in der Praxis nicht trennbar ohne Muskelbiopsie.
+Kommerzielle Gentests (P-Varianten P2/P3/P4) sind laut Peer-Review
+nicht valide (Valberg et al. 2020/2022, EVJ). Die Fütterungsempfehlungen
+für beide sind praktisch identisch.
+→ Beide werden zu einem einzigen UI-Eintrag zusammengefasst.
+
+Gleichzeitig: Die aktuelle NSC-Limit-Logik hat Bugs bei Mehrfachdiagnosen
+(letzter if-Block gewinnt statt strengster Wert).
+
+SCHRITT 1: PSSM2 + MIM zusammenfassen (bedarfsberechnung.py)
+-------------------------------------------------------------
+In PferdeParameter — Kommentar anpassen:
+
+IST:
+    # mögliche Werte: EMS, Cushing, PSSM1, PSSM2, MIM, Hufrehe, COPD
+
+SOLL:
+    # mögliche Werte: EMS, Cushing, PSSM1, PSSM2_MIM, Hufrehe, COPD
+    # PSSM2_MIM = klinischer Verdacht Muskelerkrankung / PSSM2 histopathol. / MFM
+    # PSSM1 = GYS1-Gentest positiv (einzig valider nicht-invasiver Test)
+
+In berechne_bedarf() — alle Vorkommen von "MIM" oder "PSSM2" ersetzen:
+
+Abschnitt 5 (Spurenelemente):
+IST:
+    if "MIM" in p.diagnosen or "PSSM2" in p.diagnosen:
+        b.selen_mg   *= 1.50
+        b.kupfer_mg  *= 1.20
+
+SOLL:
+    if "PSSM2_MIM" in p.diagnosen:
+        b.selen_mg   *= 1.50
+        b.kupfer_mg  *= 1.20
+
+Abschnitt 6 (Vitamine) — gleichzeitig BUG-D04 fixen:
+IST:
+    if "MIM" in p.diagnosen:
+        b.vit_e_mg = max(b.vit_e_mg, 2000)
+
+SOLL:
+    if "PSSM2_MIM" in p.diagnosen:
+        b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei Myopathie
+
+Abschnitt 8 (Sondergrenzen) — komplett neu schreiben (BUG-D01/D02):
+IST (fehlerhaft, letzter Block gewinnt):
+    if any(d in p.diagnosen for d in ("EMS", "Cushing")):
+        b.nsc_max_pct = 10.0
+        b.stärke_max_pct = 8.0
+
+    if "PSSM1" in p.diagnosen:
+        b.nsc_max_pct = 10.0
+        b.stärke_max_pct = 5.0
+
+    if "PSSM2" in p.diagnosen or "MIM" in p.diagnosen:
+        b.nsc_max_pct = 15.0
+        b.stärke_max_pct = 10.0
+
+    if "Hufrehe" in p.diagnosen:
+        b.nsc_max_pct = 10.0
+        b.stärke_max_pct = 8.0
+
+SOLL (strengstes Limit gewinnt):
+    # NSC-/Stärke-Limits sammeln; min() = restriktivster Wert
+    _nsc: list[float] = []
+    _st:  list[float] = []
+
+    if any(d in p.diagnosen for d in ("EMS", "Cushing")):
+        _nsc.append(10.0); _st.append(8.0)
+    if "PSSM1" in p.diagnosen:
+        _nsc.append(10.0); _st.append(5.0)   # strengstes Stärke-Limit
+    if "PSSM2_MIM" in p.diagnosen:
+        _nsc.append(15.0); _st.append(10.0)
+    if "Hufrehe" in p.diagnosen:
+        _nsc.append(10.0); _st.append(8.0)
+        b.biotin_mcg = max(b.biotin_mcg, 20000)
+
+    if _nsc: b.nsc_max_pct   = min(_nsc)
+    if _st:  b.stärke_max_pct = min(_st)
+
+ERGEBNIS der Kombinations-Korrekturen:
+  PSSM1 allein:           NSC 10%, Stärke 5%   ✓
+  PSSM1 + PSSM2_MIM:     NSC 10%, Stärke 5%   ✓ (war: 15%/10% — BUG-D01 gefixt)
+  PSSM1 + Hufrehe:        NSC 10%, Stärke 5%   ✓ (war: 10%/8%  — BUG-D02 gefixt)
+  EMS + Hufrehe:          NSC 10%, Stärke 8%   ✓ (unverändert)
+  PSSM2_MIM allein:       NSC 15%, Stärke 10%  ✓ (unverändert)
+  EMS + PSSM1 + Hufrehe:  NSC 10%, Stärke 5%   ✓ (strengstes aus allen 3)
+
+SCHRITT 2: Diagnose-Auswahl im UI anpassen (views/kunden_view.py)
+-----------------------------------------------------------------
+Suche im Pferd-Formular nach der Stelle, wo Diagnosen als Checkboxen
+oder Multi-Select angeboten werden.
+
+IST (zwei separate Einträge):
+    "PSSM2", "MIM"
+
+SOLL (ein Eintrag):
+    "PSSM2_MIM"
+
+Anzeige-Label im UI (was der Benutzer sieht):
+    "PSSM2 / Myopathie (Verdacht)"
+
+Tooltip (ℹ-Icon oder Hover):
+    "Umfasst: klinischen Verdacht auf Muskelerkrankung, PSSM2 nach
+     Histopathologie, MFM/MIM-Diagnose. Diagnosesicherheit liegt beim
+     Tierarzt. PSSM2-Gentests (P-Varianten) gelten wissenschaftlich
+     als nicht valide (EVJ 2020/2022)."
+
+SCHRITT 3: PSSM1 + PSSM2_MIM sperren (views/kunden_view.py)
+------------------------------------------------------------
+PSSM1 (GYS1-positiv) schließt PSSM2_MIM (GYS1-negativ) per Definition aus.
+
+Beim Speichern, nach dem Aufbauen der diag_liste:
+
+    if "PSSM1" in diag_liste and "PSSM2_MIM" in diag_liste:
+        QMessageBox.warning(
+            self, "Diagnose-Kombination ungültig",
+            "PSSM1 und PSSM2/Myopathie schliessen sich aus:\n\n"
+            "PSSM1 = GYS1-Mutation nachgewiesen (positiver Gentest)\n"
+            "PSSM2 = GYS1-Mutation ausgeschlossen\n\n"
+            "Bitte nur eine der beiden Diagnosen eintragen.\n"
+            "Bei Unsicherheit: Tierarzt konsultieren."
+        )
+        return   # Speichern abbrechen
+
+SCHRITT 4: DB-Migration für bestehende Einträge
+-----------------------------------------------
+Falls es bereits Pferde mit "PSSM2" oder "MIM" in der DB gibt,
+einmalig folgenden SQL-Befehl in einem Python-Skript oder direkt
+im DB Browser ausführen:
+
+    UPDATE pferde
+    SET diagnosen = replace(replace(diagnosen, 'PSSM2', 'PSSM2_MIM'), 'MIM', 'PSSM2_MIM')
+    WHERE diagnosen LIKE '%PSSM2%' OR diagnosen LIKE '%MIM%';
+
+    -- Doppelte Einträge bereinigen (falls "PSSM2_MIM, PSSM2_MIM"):
+    -- Manuell in DB Browser prüfen.
+
+VERIFIKATION:
+  1. Neues Pferd anlegen, "PSSM2 / Myopathie" auswählen → DB-Eintrag "PSSM2_MIM"
+  2. Pferd mit PSSM2_MIM im Rationsrechner → NSC-Limit 15%, Vit-E min. 2000 mg
+  3. Pferd mit PSSM1 + PSSM2_MIM → Fehlermeldung, kein Speichern
+  4. Pferd mit PSSM1 + Hufrehe → Stärke-Limit 5% (nicht 8%)
+  5. Pferd mit PSSM1 + PSSM2_MIM → wird durch Sperre verhindert
+
+================================================================================
+TODO-10 — Kalium im Nährstoffvergleich
+================================================================================
+Datei: views/rations_view.py
+Aufwand: ~20 Minuten
+
+HINTERGRUND
+-----------
+Kalium ist bei EMS/PPID-Pferden relevant: Hohe Kaliumzufuhr aus Weidegras
+kann Magnesium-Resorption beeinträchtigen (Mg:K-Antagonismus, Weide-Tetanie).
+Bedarfswert existiert bereits: b.kalium_g = 0.050 * kgw
+
+SCHRITT 1: Kalium in _befuelle_vergleich() einfügen
+---------------------------------------------------
+In der kennzahlen-Liste, nach Natrium:
+
+IST:
+    ("Natrium",      "g/Tag",   bedarf.natrium_g,   ist.natrium_g),
+    (None, None, None, None),
+    ("Kupfer", ...
+
+SOLL:
+    ("Natrium",      "g/Tag",   bedarf.natrium_g,   ist.natrium_g),
+    ("Kalium",       "g/Tag",   bedarf.kalium_g,    ist.kalium_g),
+    (None, None, None, None),
+    ("Kupfer", ...
+
+Hinweis: bedarf.kalium_g existiert in Bedarfswerte. ist.kalium_g existiert
+in RationsErgebnis. Beide sind bereits befüllt — keine weitere Änderung nötig.
+
+SCHRITT 2: Kalium-Warnung in _baue_steuerpunkt_hinweise() (optional)
+---------------------------------------------------------------------
+Wenn Kalium stark überschritten UND EMS/PPID vorhanden:
+
+    kalium_ist = ist.kalium_g if hasattr(ist, 'kalium_g') else 0.0
+    kalium_bed = bedarf.kalium_g if bedarf.kalium_g else 0.0
+    if kalium_bed > 0 and kalium_ist > kalium_bed * 2.5:
+        if any(d in diag for d in ("EMS", "Cushing")):
+            hinweise.append(
+                f"<b>ℹ Kalium stark erhöht ({kalium_ist:.0f} g/Tag, "
+                f"Bedarf {kalium_bed:.0f} g/Tag)</b><br>"
+                f"&nbsp;&nbsp;Bei EMS/PPID: K:Mg-Verhältnis im Auge behalten. "
+                f"Weidegras und Heu oft reich an Kalium.")
+
+VERIFIKATION:
+  1. Kalium erscheint in der Vergleichstabelle zwischen Natrium und Kupfer
+  2. Pferd mit EMS + kaliumreicher Ration → Hinweistext sichtbar
+
+================================================================================
+TODO-11 — Validierungsschicht
+================================================================================
+Datei: validierung.py (neue Datei), views/kunden_view.py
+Aufwand: ~2 Stunden
+
+ZWECK
+-----
+Biologisch unmögliche oder klinisch bedenkliche Parameterkombinationen
+als Hinweistext melden — KEIN Absturz, KEIN Blockieren des Speicherns
+(außer PSSM1+PSSM2_MIM, das ist bereits in TODO-09 geregelt).
+
+SCHRITT 1: validierung.py erstellen
+------------------------------------
+Neue Datei im Projektverzeichnis:
+
+    import logging
+    log = logging.getLogger(__name__)
+
+    def validiere_pferd(daten: dict) -> list[str]:
+        """
+        Prüft Pferdedata auf biologisch unmögliche oder bedenkliche Kombinationen.
+        Gibt eine Liste von Hinweistexten zurück (leer = alles OK).
+        Kein Speicher-Block — nur Informationshinweise.
+        """
+        hinweise = []
+        geschlecht = daten.get("geschlecht") or ""
+        diag = [d.strip() for d in (daten.get("diagnosen") or "").split(",")
+                if d.strip()]
+        nutzung = daten.get("nutzung") or ""
+        alter   = daten.get("alter_jahre") or 0
+        tracht  = daten.get("traechtigkeit") or 0
+        lakt    = daten.get("laktation") or 0
+        kgw     = daten.get("gewicht_kg") or 0
+
+        # Biologisch unmöglich
+        if geschlecht == "Hengst" and lakt > 0:
+            hinweise.append("Hengst + Laktation: biologisch nicht möglich.")
+        if geschlecht == "Wallach" and tracht > 0:
+            hinweise.append("Wallach + Trächtigkeit: biologisch nicht möglich.")
+        if geschlecht == "Wallach" and lakt > 0:
+            hinweise.append("Wallach + Laktation: biologisch nicht möglich.")
+        if tracht > 0 and lakt > 0 and not (tracht >= 11 and lakt == 1):
+            # Kurzzeitig möglich (letzter Trächtigkeitsmonat + erste Laktation)
+            if not (tracht >= 10 and lakt <= 1):
+                hinweise.append(
+                    f"Trächtigkeit Monat {tracht} + Laktation Monat {lakt}: "
+                    "Kombination prüfen — gleichzeitig nur im Abfohlmonat möglich.")
+
+        # Klinisch bedenklich
+        if alter < 1 and nutzung in ("Mittlere_Arbeit", "Schwere_Arbeit"):
+            hinweise.append(
+                f"Fohlen ({alter:.1f} Jahre) + {nutzung.replace('_',' ')}: "
+                "Belastung im ersten Lebensjahr nicht empfohlen.")
+        if alter < 3 and nutzung == "Schwere_Arbeit":
+            hinweise.append(
+                f"Jungpferd ({alter:.1f} Jahre) + Schwere Arbeit: "
+                "Skelettreife noch nicht abgeschlossen — bitte prüfen.")
+
+        # Gewicht plausibel?
+        rasse = (daten.get("rasse_typ") or "").lower()
+        if "shetland" in rasse and kgw > 200:
+            hinweise.append(f"Shetland Pony mit {kgw:.0f} kg: Gewicht prüfen.")
+        if "warmblut" in rasse and kgw < 300:
+            hinweise.append(f"Warmblut mit {kgw:.0f} kg: Gewicht prüfen.")
+        if kgw > 900:
+            hinweise.append(f"Gewicht {kgw:.0f} kg: ungewöhnlich hoch — bitte prüfen.")
+
+        return hinweise
+
+SCHRITT 2: Integration in kunden_view.py (Pferd-Speichern)
+----------------------------------------------------------
+Beim Speichern eines Pferdes, nach dem Aufbauen des daten-Dicts,
+VOR dem DB-Schreibvorgang:
+
+    from validierung import validiere_pferd
+
+    # Validierung
+    warnungen = validiere_pferd(pferd_daten)
+    if warnungen:
+        msg = QMessageBox(self)
+        msg.setWindowTitle("Eingabe prüfen")
+        msg.setIcon(QMessageBox.Icon.Warning)
+        msg.setText("Folgende Eingaben scheinen unplausibel:")
+        msg.setInformativeText("\n".join(f"• {w}" for w in warnungen))
+        msg.setDetailedText("Das Pferd wird trotzdem gespeichert.")
+        ok_btn = msg.addButton("Trotzdem speichern", QMessageBox.ButtonRole.AcceptRole)
+        abb_btn = msg.addButton("Abbrechen", QMessageBox.ButtonRole.RejectRole)
+        msg.exec()
+        if msg.clickedButton() == abb_btn:
+            return
+
+VERIFIKATION:
+  1. Wallach + Laktation 2 → Warndialog erscheint, Speichern möglich
+  2. Fohlen (0.5 Jahre) + Schwere_Arbeit → Warndialog erscheint
+  3. Normales Pferd → kein Dialog
+  4. "Trotzdem speichern" → Pferd wird gespeichert
+
+================================================================================
+TODO-12 — tests/test_optimierung.py
+================================================================================
+Datei: tests/test_optimierung.py (neue Datei)
+Aufwand: ~1.5 Stunden
+
+SCHRITT 1: Testdatei anlegen
+-----------------------------
+
+    import pytest
+    from bedarfsberechnung import PferdeParameter, berechne_bedarf, Bedarfswerte
+    from rationsrechner import RationsErgebnis
+    from optimierung import generiere_vorschlaege, supplement_als_position
+
+    def make_ist(**kwargs):
+        defaults = dict(
+            trockenmasse_kg=9.0, energie_mj=60.0,
+            rohprotein_g=700.0, lysin_g=16.0, methionin_g=7.5,
+            rohfett_g=200.0, rohfaser_g=2000.0,
+            staerke_g=400.0, zucker_g=300.0, nsc_g=700.0,
+            calcium_g=30.0, phosphor_g=20.0, magnesium_g=10.0,
+            natrium_g=8.0, kalium_g=150.0,
+            eisen_mg=400.0, kupfer_mg=80.0, zink_mg=300.0,
+            mangan_mg=300.0, selen_mg=1.5, jod_mg=3.0,
+            vit_a_ie=20000.0, vit_d_ie=3000.0, vit_e_mg=400.0,
+            vit_b1_mg=15.0, biotin_mcg=100.0,
+            nsc_pct_von_ts=7.8, staerke_pct_von_ts=4.4,
+        )
+        defaults.update(kwargs)
+        return RationsErgebnis(**defaults)
+
+    def make_bedarf(**kwargs):
+        from bedarfsberechnung import PferdeParameter, berechne_bedarf
+        p = PferdeParameter(gewicht_kg=500, alter_jahre=10,
+                            nutzung="Freizeit", diagnosen=[])
+        b = berechne_bedarf(p)
+        for k, v in kwargs.items():
+            setattr(b, k, v)
+        return b
+
+    # ── Vorschlagslogik ────────────────────────────────────────────
+
+    def test_selen_defizit_erzeugt_vorschlag():
+        ist    = make_ist(selen_mg=0.3)       # deutlich unter Bedarf
+        bedarf = make_bedarf(selen_mg=1.5)
+        vs, _ = generiere_vorschlaege(ist, bedarf)
+        selen_vs = [v for v in vs if v.naehr_feld == "selen_mg"]
+        assert len(selen_vs) > 0
+        assert selen_vs[0].typ == "Defizit"
+
+    def test_kein_vorschlag_bei_ausreichender_versorgung():
+        ist    = make_ist(selen_mg=1.5)
+        bedarf = make_bedarf(selen_mg=1.5)
+        vs, _ = generiere_vorschlaege(ist, bedarf)
+        selen_vs = [v for v in vs if v.naehr_feld == "selen_mg"]
+        assert len(selen_vs) == 0   # kein Defizit, keine Überversorgung > Schwelle
+
+    def test_ueberversorgung_energie_heu_anpassung():
+        ist    = make_ist(energie_mj=100.0)   # stark über Bedarf
+        bedarf = make_bedarf(energie_mj=70.0)
+        _, anp = generiere_vorschlaege(ist, bedarf, heu_menge_kg=12.0,
+                                       heu_energie_mj=84.0)
+        assert any(a.typ == "HeuReduzieren" for a in anp)
+
+    def test_energie_defizit_heu_erhoehen():
+        ist    = make_ist(energie_mj=50.0)
+        bedarf = make_bedarf(energie_mj=70.0)
+        _, anp = generiere_vorschlaege(ist, bedarf, heu_menge_kg=8.0,
+                                       heu_energie_mj=56.0)
+        assert any(a.typ == "HeuErhoehen" for a in anp)
+
+    # ── Antagonismen ───────────────────────────────────────────────
+
+    def test_zink_antagonismus_blockiert_kupfer_supplement():
+        # Zink 60% über Bedarf → Kupfer-Supplement sollte blockiert sein
+        ist    = make_ist(zink_mg=800.0, kupfer_mg=50.0)
+        bedarf = make_bedarf(zink_mg=500.0, kupfer_mg=150.0)
+        vs, _ = generiere_vorschlaege(ist, bedarf)
+        kupfer_vs = [v for v in vs if v.naehr_feld == "kupfer_mg"]
+        if kupfer_vs:
+            assert kupfer_vs[0].typ in ("Defizit_blockiert", "Defizit")
+            # Wenn Antagonismus aktiv: keine Supplemente
+            if kupfer_vs[0].typ == "Defizit_blockiert":
+                assert len(kupfer_vs[0].supplemente) == 0
+
+    def test_selen_ueberschuss_kein_supplement():
+        ist    = make_ist(selen_mg=3.0)       # 200% über Bedarf
+        bedarf = make_bedarf(selen_mg=1.5)
+        vs, _ = generiere_vorschlaege(ist, bedarf)
+        selen_vs = [v for v in vs if v.naehr_feld == "selen_mg"]
+        if selen_vs:
+            # Überversorgung → kein Supplement-Vorschlag
+            assert len(selen_vs[0].supplemente) == 0
+
+    # ── NSC-Limit-Check ────────────────────────────────────────────
+
+    def test_nsc_limit_pssm1_strengstes_bei_kombination():
+        """BUG-D01 Regression: PSSM1+PSSM2_MIM muss Stärke 5% ergeben."""
+        from bedarfsberechnung import PferdeParameter, berechne_bedarf
+        p = PferdeParameter(gewicht_kg=500, alter_jahre=10,
+                            diagnosen=["PSSM1", "PSSM2_MIM"])
+        b = berechne_bedarf(p)
+        assert b.stärke_max_pct == 5.0, (
+            f"PSSM1+PSSM2_MIM: Stärke-Limit sollte 5% sein, ist {b.stärke_max_pct}")
+
+    def test_nsc_limit_pssm1_hufrehe():
+        """BUG-D02 Regression: PSSM1+Hufrehe muss Stärke 5% ergeben."""
+        from bedarfsberechnung import PferdeParameter, berechne_bedarf
+        p = PferdeParameter(gewicht_kg=500, alter_jahre=10,
+                            diagnosen=["PSSM1", "Hufrehe"])
+        b = berechne_bedarf(p)
+        assert b.stärke_max_pct == 5.0, (
+            f"PSSM1+Hufrehe: Stärke-Limit sollte 5% sein, ist {b.stärke_max_pct}")
+
+    def test_vit_e_pssm2_mim():
+        """BUG-D04 Regression: PSSM2_MIM muss Vit-E min. 2000 mg ergeben."""
+        from bedarfsberechnung import PferdeParameter, berechne_bedarf
+        p = PferdeParameter(gewicht_kg=500, alter_jahre=10,
+                            diagnosen=["PSSM2_MIM"])
+        b = berechne_bedarf(p)
+        assert b.vit_e_mg >= 2000, (
+            f"PSSM2_MIM: Vit-E sollte >= 2000 mg sein, ist {b.vit_e_mg}")
+
+SCHRITT 2: Tests ausführen
+--------------------------
+    cd C:\Users\wolfg\Desktop\Rationsrechner
+    .venv\Scripts\activate
+    pytest tests/ -v
+
+Alle Tests (bestehende + neue) sollten grün sein.
+Neue Tests für BUG-D01/D02/D04 laufen erst grün NACH TODO-09.
+
+================================================================================
+TODO-13 — Win64-Standalone-EXE (PyInstaller)
+================================================================================
+Dateien: database.py, rationsrechner.spec, main.py (Pfad-Logik bereits vorhanden)
+Aufwand: ~2 Stunden (+ Testlauf auf Fremd-PC)
+
+SCHRITT 1: DB-Pfad im frozen-Mode (database.py)
+------------------------------------------------
+Am Anfang von database.py, nach den Imports, DB_PATH-Definition ersetzen:
+
+IST (vermutlich):
+    DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
+
+SOLL:
+    import sys
+    if getattr(sys, 'frozen', False):
+        # PyInstaller: EXE läuft aus temporärem _MEIXXXXX-Verzeichnis
+        # → DB muss in persistentem APPDATA-Pfad liegen
+        _APP_DIR = Path(os.environ.get("APPDATA", Path.home())) / "Rationsrechner"
+    else:
+        _APP_DIR = Path(os.path.abspath(__file__)).parent
+
+    DB_PATH = _APP_DIR / "rationsrechner.db"
+
+SCHRITT 2: Seed-DB beim ersten Start kopieren (database.py, init_db())
+----------------------------------------------------------------------
+Am Anfang von init_db(), vor dem CREATE TABLE-Block:
+
+    def init_db():
+        # Im frozen-Modus: APPDATA-Verzeichnis anlegen und Seed-DB kopieren
+        if getattr(sys, 'frozen', False):
+            _APP_DIR.mkdir(parents=True, exist_ok=True)
+            if not DB_PATH.exists():
+                # Seed-DB aus dem Bundle-Verzeichnis (sys._MEIPASS) kopieren
+                seed = Path(getattr(sys, '_MEIPASS', '.')) / "rationsrechner.db"
+                if seed.exists():
+                    import shutil
+                    shutil.copy(seed, DB_PATH)
+                    log.info("Seed-DB nach %s kopiert", DB_PATH)
+
+        # ... bestehender CREATE TABLE-Code folgt ...
+
+SCHRITT 3: rationsrechner.spec finalisieren
+-------------------------------------------
+Aktuelle .spec-Datei öffnen und prüfen ob folgende Einträge vorhanden:
+
+    a = Analysis(
+        ['main.py'],
+        pathex=['.'],
+        datas=[
+            ('views', 'views'),
+            ('rationsrechner.db', '.'),   # Seed-DB mitliefern
+        ],
+        hiddenimports=['PyQt6.sip'],
+        ...
+    )
+
+Falls 'assets'-Verzeichnis existiert (Icon):
+    datas=[..., ('assets', 'assets')]
+
+SCHRITT 4: Build ausführen
+--------------------------
+Empfehlung: Build NICHT auf UNC-Pfad ausführen (Python/PyInstaller-Einschränkung).
+Im lokalen Verzeichnis bauen:
+
+    xcopy /E /I "C:\Users\wolfg\Desktop\Rationsrechner" "C:\Build\Rationsrechner" /Y
+    cd C:\Build\Rationsrechner
+    .venv\Scripts\activate
+    pip install pyinstaller
+    pyinstaller rationsrechner.spec
+
+Ausgabe: dist\Rationsrechner\Rationsrechner.exe (oder dist\Rationsrechner.exe bei --onefile)
+
+SCHRITT 5: Testlauf auf Fremd-PC
+---------------------------------
+Checkliste:
+  [ ] EXE startet ohne Python-Installation
+  [ ] DB wird in %APPDATA%\Rationsrechner\ angelegt
+  [ ] Bestehende Daten bleiben nach Update erhalten (Seed-DB nicht überschreiben)
+  [ ] Kein schwarzes Konsolenfenster (--windowed in spec)
+  [ ] PDF- und Excel-Export funktionieren
+  [ ] Fehler-Log wird in %APPDATA%\Rationsrechner\error.log geschrieben
+
+BEKANNTE STOLPERSTELLEN:
+  - Qt-DLLs fehlen: PyInstaller bündelt automatisch, aber manchmal
+    muss 'PyQt6' explizit als hiddenimport angegeben werden
+  - reportlab-Fonts: werden aus der venv gebündelt, sollte funktionieren
+  - UNC-CWD: in main.py bereits abgefangen (os.chdir auf USERPROFILE)
+
+================================================================================
+ENDE TODO v0.6
+================================================================================

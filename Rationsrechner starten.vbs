@@ -1,4 +1,4 @@
-' Gurktaler Pferdefutter-Rationsrechner - Launcher
+' Rationsrechner für Pferde - Launcher
 ' VBScript umgeht das UNC-Pfad-CWD-Problem von CMD.EXE
 
 Dim oShell, sPython, sScript, sUserProfile

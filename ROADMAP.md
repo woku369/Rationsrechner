@@ -1,4 +1,4 @@
-# Gurktaler Pferdefutter-Rationsrechner — Roadmap
+# Rationsrechner für Pferde — Roadmap
 
 > Stand: März 2026 | v0.6
 > Repository: https://github.com/woku369/Rationsrechner

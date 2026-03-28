@@ -1,6 +1,6 @@
 @echo off
 REM ============================================================
-REM  Gurktaler Pferdefutter-Rationsrechner
+REM  Rationsrechner für Pferde
 REM  Build-Skript  –  erstellt portable Rationsrechner.exe
 REM
 REM  Was dieses Skript macht:
@@ -10,7 +10,7 @@ REM   3. Fertige EXE zurueck ins Netzlaufwerk kopieren
 REM
 REM  Voraussetzungen:
 REM   - Python 3.13+ inkl. PyInstaller, PyQt6, openpyxl, reportlab im PATH
-REM   - Netzlaufwerk \\DS124-RockingK erreichbar
+REM   - Netzlaufwerk \\100.121.103.107 erreichbar
 REM
 REM  Aufruf:  build.bat
 REM           build.bat --no-copy   (nur bauen, nicht kopieren)
@@ -18,7 +18,7 @@ REM ============================================================
 
 SETLOCAL ENABLEDELAYEDEXPANSION
 
-SET SRC=\\DS124-RockingK\Gurktaler Daten\Rationsrechner
+SET SRC=\\100.121.103.107\Gurktaler Daten\Rationsrechner
 SET BUILD_LOCAL=C:\Build\Rationsrechner
 SET WORK_DIR=C:\Build\work
 SET DIST_DIR=C:\Build\dist
@@ -31,7 +31,7 @@ IF /I "%~1"=="--no-copy" SET DO_COPY=0
 
 echo.
 echo ============================================================
-echo  Gurktaler Rationsrechner  –  Build  %DATE% %TIME%
+echo  Rationsrechner für Pferde  –  Build  %DATE% %TIME%
 echo ============================================================
 echo.
 
@@ -111,7 +111,7 @@ IF NOT EXIST "%DIST_DIR%\%EXE_NAME%" (
 copy /y "%DIST_DIR%\%EXE_NAME%" "%SRC%\%EXE_NAME%" >nul
 IF %ERRORLEVEL% NEQ 0 (
     echo  FEHLER beim Kopieren auf das Netzlaufwerk!
-    echo  Pruefen: Ist \\DS124-RockingK erreichbar und beschreibbar?
+    echo  Pruefen: Ist \\100.121.103.107 erreichbar und beschreibbar?
     pause
     exit /b 1
 )

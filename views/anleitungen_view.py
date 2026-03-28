@@ -201,7 +201,7 @@ class AnleitungenView(QWidget):
         titel.setObjectName("section_title")
         layout.addWidget(titel)
 
-        info = QLabel("Gurktaler Rationsrechner — Vollständige Hilfe")
+        info = QLabel("Rationsrechner für Pferde — Vollständige Hilfe")
         info.setObjectName("info_label")
         layout.addWidget(info)
 
