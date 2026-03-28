@@ -5,7 +5,8 @@ from PyQt6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
     QTableWidget, QTableWidgetItem, QComboBox, QDoubleSpinBox, QSpinBox,
     QGroupBox, QSplitter, QScrollArea, QFrame, QHeaderView,
-    QFileDialog, QMessageBox, QSizePolicy, QButtonGroup, QRadioButton
+    QFileDialog, QMessageBox, QSizePolicy, QButtonGroup, QRadioButton,
+    QCheckBox
 )
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QColor, QBrush
@@ -196,14 +197,22 @@ class RationsView(QWidget):
 
         pdf_btn = QPushButton("📄 PDF")
         pdf_btn.setFixedWidth(90)
-        pdf_btn.clicked.connect(lambda: self._exportieren("pdf"))
+        pdf_btn.clicked.connect(
+            lambda: self._exportieren(
+                "vorher_nachher" if self.vn_checkbox.isChecked() else "pdf"))
         xlsx_btn = QPushButton("📊 Excel")
         xlsx_btn.setFixedWidth(90)
         xlsx_btn.clicked.connect(lambda: self._exportieren("xlsx"))
         stall_btn = QPushButton("🐴 Stallzettel")
         stall_btn.setFixedWidth(110)
         stall_btn.clicked.connect(lambda: self._exportieren("stallzettel"))
+        self.vn_checkbox = QCheckBox("Vorher/Nachher")
+        self.vn_checkbox.setEnabled(False)
+        self.vn_checkbox.setToolTip(
+            "2-seitiger Vergleich: Ist-Ration vs. Plan-Empfehlung\n"
+            "(nur aktiv wenn ein Plan gespeichert ist)")
         top_lo.addWidget(pdf_btn)
+        top_lo.addWidget(self.vn_checkbox)
         top_lo.addWidget(xlsx_btn)
         top_lo.addWidget(stall_btn)
         layout.addLayout(top_lo)
@@ -460,6 +469,19 @@ class RationsView(QWidget):
         )
         self.status_badge.setVisible(True)
 
+    def _pruefe_plan_verfuegbar(self):
+        """Aktiviert vn_checkbox wenn ein Plan für das aktuelle Pferd/Saison existiert."""
+        if not self._aktuelles_pferd:
+            self.vn_checkbox.setEnabled(False)
+            self.vn_checkbox.setChecked(False)
+            return
+        timeline = database.lade_rations_timeline(
+            self._aktuelles_pferd["id"], self._aktueller_saison)
+        hat_plan = any(e.get("status") == "Plan" for e in timeline)
+        self.vn_checkbox.setEnabled(hat_plan)
+        if not hat_plan:
+            self.vn_checkbox.setChecked(False)
+
     # ----------------------------------------------------------------
     # Datenladen
     # ----------------------------------------------------------------
@@ -529,6 +551,7 @@ class RationsView(QWidget):
                 self.stockmass_label.setVisible(False)
             self._lade_schema_fuer_pferd(pid)
             self._berechne()
+            self._pruefe_plan_verfuegbar()
 
     # ----------------------------------------------------------------
     # Ist-Schema: speichern / leeren / laden
@@ -655,6 +678,7 @@ class RationsView(QWidget):
             f"Plan-Ration gespeichert (ID {plan_id}).\n\n"
             "Wenn der Besitzer die Änderungen umsetzt:\n"
             "Timeline öffnen → Plan auswählen → 'Als Ist übernehmen'.")
+        self._pruefe_plan_verfuegbar()
 
     def _oeffne_timeline(self):
         if not self._aktuelles_pferd:
@@ -1366,6 +1390,85 @@ class RationsView(QWidget):
                     os.startfile(pfad)
             except Exception as e:
                 log.exception("Stallzettel-Export fehlgeschlagen: %s", pfad)
+                QMessageBox.critical(self, "Fehler", str(e))
+
+        elif format == "vorher_nachher":
+            timeline = database.lade_rations_timeline(
+                self._aktuelles_pferd["id"], self._aktueller_saison)
+            plan_eintrag = next(
+                (e for e in timeline if e.get("status") == "Plan"), None)
+            if not plan_eintrag:
+                QMessageBox.information(
+                    self, "Kein Plan vorhanden",
+                    "Kein Plan gespeichert.\n"
+                    "Erst unter '📋 Als Plan speichern' eine Empfehlung erstellen.")
+                self.vn_checkbox.setChecked(False)
+                return
+            plan_schema = database.lade_ist_schema_by_id(plan_eintrag["id"])
+            if not plan_schema:
+                QMessageBox.warning(
+                    self, "Fehler", "Plan-Schema konnte nicht geladen werden.")
+                return
+
+            # Plan-Positionen aufbauen
+            plan_pos = []
+            plan_ration = plan_schema["ration"]
+            plan_heu = plan_schema.get("heu")
+            if plan_heu and plan_ration.get("heu_menge_kg", 0) > 0:
+                plan_pos.append(heu_als_position(
+                    plan_heu,
+                    plan_ration["heu_menge_kg"],
+                    plan_ration.get("heu_verlust_pct") or 0.0))
+            for pos in plan_schema["positionen"]:
+                fm = {k: v for k, v in pos.items() if k != "_menge_kg"}
+                plan_pos.append(position_aus_db_row(fm, pos["_menge_kg"]))
+
+            diag = [d.strip() for d in
+                    (self._aktuelles_pferd.get("diagnosen") or "").split(",")
+                    if d.strip()]
+            ist_plan  = berechne_ration(plan_pos)
+            diff_plan = berechne_differenz(ist_plan, self._letzter_bedarf, diag)
+
+            ration_meta_ist = {
+                "status":       getattr(self, "_aktueller_status", "Ist"),
+                "kommentar":    getattr(self, "_aktueller_kommentar", ""),
+                "geaendert_am": getattr(self, "_aktuelles_schema_datum", ""),
+            }
+            ration_meta_plan = {
+                "status":       "Plan",
+                "kommentar":    plan_ration.get("kommentar", "") or "",
+                "geaendert_am": plan_ration.get("geaendert_am", "") or "",
+            }
+
+            vorschlag = os.path.join(
+                os.path.expanduser("~"),
+                f"{pferd_name}_VorherNachher_{datum_str}.pdf")
+            pfad, _ = QFileDialog.getSaveFileName(
+                self, "Vorher/Nachher-PDF speichern",
+                vorschlag, "PDF-Dateien (*.pdf)")
+            if not pfad:
+                return
+            try:
+                from export_module import export_vorher_nachher_pdf
+                export_vorher_nachher_pdf(
+                    pferd            = self._aktuelles_pferd,
+                    bedarf           = self._letzter_bedarf,
+                    ist_ist          = self._letztes_ist,
+                    positionen_ist   = self._letzte_positionen,
+                    ration_meta_ist  = ration_meta_ist,
+                    ist_plan         = ist_plan,
+                    positionen_plan  = plan_pos,
+                    ration_meta_plan = ration_meta_plan,
+                    differenz_ist    = self._letzter_diff,
+                    differenz_plan   = diff_plan,
+                    ziel_pfad        = pfad,
+                )
+                QMessageBox.information(
+                    self, "Erfolg", f"Vorher/Nachher-PDF gespeichert:\n{pfad}")
+                if os.sys.platform == "win32":
+                    os.startfile(pfad)
+            except Exception as e:
+                log.exception("Vorher/Nachher-Export fehlgeschlagen: %s", pfad)
                 QMessageBox.critical(self, "Fehler", str(e))
 
     # ----------------------------------------------------------------

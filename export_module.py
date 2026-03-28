@@ -249,27 +249,22 @@ def export_xlsx(pferd: dict, bedarf, ist, differenz,
 
 
 # ---------------------------------------------------------------------------
-# PDF Export
+# PDF Export — Hilfsfunktion (Rationsseite als Flowable-Liste)
 # ---------------------------------------------------------------------------
 
-def export_pdf(pferd: dict, bedarf, ist, differenz,
-               positionen: list, ziel_pfad: str,
-               ration_meta: dict = None):
-    """Exportiert die Rationsauswertung als PDF."""
-    try:
-        from reportlab.lib.pagesizes import A4
-        from reportlab.lib import colors
-        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
-        from reportlab.lib.units import cm
-        from reportlab.platypus import (SimpleDocTemplate, Paragraph, Spacer,
-                                        Table, TableStyle)
-    except ImportError:
-        raise RuntimeError("reportlab ist nicht installiert.")
+def _baue_rations_seite(pferd: dict, bedarf, ist, differenz,
+                         positionen: list, ration_meta,
+                         PAGE_W, styles,
+                         vergleich_positionen=None):
+    """
+    Baut eine vollständige Rationsseite als Liste von Flowables.
+    vergleich_positionen: wenn übergeben, werden Futtermittel farblich markiert.
+    """
+    from reportlab.lib import colors
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.lib.units import cm
+    from reportlab.platypus import Paragraph, Spacer, Table, TableStyle
 
-    doc = SimpleDocTemplate(ziel_pfad, pagesize=A4,
-                            leftMargin=1.5*cm, rightMargin=1.5*cm,
-                            topMargin=1.5*cm, bottomMargin=1.5*cm)
-    styles = getSampleStyleSheet()
     story = []
 
     # Farben
@@ -301,7 +296,6 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
 
     # Status-Block (wenn Rations-Metadaten übergeben wurden)
     if ration_meta:
-        PAGE_W = A4[0] - 1.5*cm - 1.5*cm
         story += _status_block(pferd, ration_meta, PAGE_W, styles)
 
     # â”€â”€ Pferdedaten-Kasten â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -351,7 +345,11 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
                   "TS (kg)",
                   "Energie (MJ)",
                   "RP (g)"]
+    # Vergleichs-Dict für Farbmarkierung der Futterliste
+    vergleich_dict = {p.name: p.menge_kg for p in (vergleich_positionen or [])}
+    ist_seite = ration_meta and ration_meta.get("status") == "Ist"
     pos_data = [pos_header]
+    zeil_farben = []
     for pos in positionen:
         tm = pos.menge_kg * (1 - pos.wassergehalt_pct / 100)
         verabreicht = getattr(pos, "menge_verabreicht_kg", None) or pos.menge_kg
@@ -369,21 +367,40 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
             f"{tm * pos.energie_mj_me:.1f}",
             f"{tm * pos.rohprotein_pct * 10:.0f}",
         ])
+        # Zeilenfarbe für Vorher/Nachher-Vergleich
+        if vergleich_positionen is not None:
+            if pos.name not in vergleich_dict:
+                zeil_farben.append(
+                    colors.HexColor("#F8D7DA") if ist_seite
+                    else colors.HexColor("#D4EDDA"))
+            elif abs(pos.menge_kg - vergleich_dict[pos.name]) > 0.01:
+                zeil_farben.append(colors.HexColor("#FFF3CD"))
+            else:
+                zeil_farben.append(colors.white)
+        else:
+            zeil_farben.append(None)
 
     col_w = [6.5*cm, 2.2*cm, 2.5*cm, 2*cm, 2.3*cm, 2*cm]
     pos_table = Table(pos_data, colWidths=col_w)
-    pos_table.setStyle(TableStyle([
-        ("BACKGROUND",     (0,0), (-1,0), HELLBLAU),
-        ("TEXTCOLOR",      (0,0), (-1,0), colors.white),
-        ("FONTNAME",       (0,0), (-1,0), "Helvetica-Bold"),
-        ("ROWBACKGROUNDS", (0,1), (-1,-1), [colors.white, GRAU]),
-        ("GRID",           (0,0), (-1,-1), 0.5, colors.lightgrey),
-        ("FONTSIZE",       (0,0), (-1,-1), 8),
-        ("ALIGN",          (1,0), (-1,-1), "CENTER"),
-        ("VALIGN",         (0,0), (-1,-1), "MIDDLE"),
-        ("TOPPADDING",     (0,0), (-1,-1), 1.5),
-        ("BOTTOMPADDING",  (0,0), (-1,-1), 1.5),
-    ]))
+    ts_pos = [
+        ("BACKGROUND",     (0, 0), (-1, 0), HELLBLAU),
+        ("TEXTCOLOR",      (0, 0), (-1, 0), colors.white),
+        ("FONTNAME",       (0, 0), (-1, 0), "Helvetica-Bold"),
+        ("GRID",           (0, 0), (-1, -1), 0.5, colors.lightgrey),
+        ("FONTSIZE",       (0, 0), (-1, -1), 8),
+        ("ALIGN",          (1, 0), (-1, -1), "CENTER"),
+        ("VALIGN",         (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING",     (0, 0), (-1, -1), 1.5),
+        ("BOTTOMPADDING",  (0, 0), (-1, -1), 1.5),
+    ]
+    if all(f is None for f in zeil_farben):
+        ts_pos.append(("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, GRAU]))
+    else:
+        for _i, _f in enumerate(zeil_farben, 1):
+            ts_pos.append(("BACKGROUND", (0, _i), (-1, _i),
+                           _f if _f is not None else
+                           (colors.white if _i % 2 == 1 else GRAU)))
+    pos_table.setStyle(TableStyle(ts_pos))
     story.append(pos_table)
 
     # Legende
@@ -498,6 +515,307 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         ParagraphStyle("footer", parent=styles["Normal"],
                        fontSize=7, textColor=colors.grey)))
 
+    return story
+
+
+# ---------------------------------------------------------------------------
+# Vorher/Nachher PDF — Teil 1: Änderungs-Übersicht
+# ---------------------------------------------------------------------------
+
+def _baue_aenderungs_uebersicht(pos_ist, pos_plan,
+                                  ist_ist, ist_plan, bedarf,
+                                  styles, PAGE_W):
+    """
+    Erzeugt eine kompakte 'Was ändert sich?'-Box für Seite 2 des
+    Vorher/Nachher-Exports. Gibt Liste von Flowables zurück.
+    """
+    from reportlab.lib import colors
+    from reportlab.lib.units import cm, mm
+    from reportlab.lib.styles import ParagraphStyle
+    from reportlab.platypus import Table, TableStyle, Paragraph, Spacer
+
+    DUNKELBLAU = colors.HexColor("#2E4057")
+    GRUEN_BG   = colors.HexColor("#D4EDDA")
+    ROT_BG     = colors.HexColor("#F8D7DA")
+    GELB_BG    = colors.HexColor("#FFF3CD")
+    WEISS      = colors.white
+
+    s_kopf = ParagraphStyle("_ak_h", fontName="Helvetica-Bold",
+                             fontSize=10, textColor=WEISS)
+    s_lab  = ParagraphStyle("_ak_l", fontName="Helvetica-Bold",
+                             fontSize=9, leading=12)
+    s_val  = ParagraphStyle("_ak_v", fontSize=9, leading=12)
+    s_hint = ParagraphStyle("_ak_i", fontSize=8,
+                             textColor=colors.grey, leading=11)
+
+    flowables = []
+
+    # ── Kopf-Balken
+    kopf = Table(
+        [[Paragraph("  Was ändert sich? — Übersicht der Anpassungen", s_kopf)]],
+        colWidths=[PAGE_W], rowHeights=[10*mm]
+    )
+    kopf.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, -1), DUNKELBLAU),
+        ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
+    ]))
+    flowables.append(kopf)
+    flowables.append(Spacer(1, 2*mm))
+
+    # ── Futtermittel-Änderungen
+    ist_dict  = {p.name: p.menge_kg for p in pos_ist}
+    plan_dict = {p.name: p.menge_kg for p in pos_plan}
+    aenderungen = []
+
+    for name, menge in ist_dict.items():
+        if name not in plan_dict:
+            aenderungen.append(("entfernt", name, menge, None))
+
+    for name, menge_plan in plan_dict.items():
+        if name in ist_dict:
+            menge_ist = ist_dict[name]
+            if abs(menge_plan - menge_ist) > 0.01:
+                aenderungen.append(("geaendert", name, menge_ist, menge_plan))
+        else:
+            aenderungen.append(("neu", name, None, menge_plan))
+
+    if aenderungen:
+        _wh = {"fontName": "Helvetica-Bold", "fontSize": 9, "textColor": WEISS}
+        fm_header = [
+            Paragraph("Futtermittel",     ParagraphStyle("_ak_fh1", **_wh)),
+            Paragraph("Änderung",         ParagraphStyle("_ak_fh2", **_wh)),
+            Paragraph("Vorher (kg/Tag)",  ParagraphStyle("_ak_fh3", **_wh)),
+            Paragraph("Nachher (kg/Tag)", ParagraphStyle("_ak_fh4", **_wh)),
+        ]
+        fm_data = [fm_header]
+        fm_styles = [
+            ("BACKGROUND",    (0, 0), (-1, 0), colors.HexColor("#4A90D9")),
+            ("FONTSIZE",      (0, 0), (-1, -1), 9),
+            ("GRID",          (0, 0), (-1, -1), 0.4, colors.lightgrey),
+            ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING",    (0, 0), (-1, -1), 2),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ]
+        for i, (art, name, alt, neu) in enumerate(aenderungen, 1):
+            if art == "neu":
+                farbe   = GRUEN_BG
+                art_txt = "✚ NEU"
+                alt_txt = "—"
+                neu_txt = f"{neu:.2f}"
+            elif art == "entfernt":
+                farbe   = ROT_BG
+                art_txt = "✕ ENTFERNT"
+                alt_txt = f"{alt:.2f}"
+                neu_txt = "—"
+            else:
+                farbe   = GELB_BG
+                delta   = neu - alt
+                pfeil   = "▲" if delta > 0 else "▼"
+                art_txt = f"{pfeil} {abs(delta):.2f} kg"
+                alt_txt = f"{alt:.2f}"
+                neu_txt = f"{neu:.2f}"
+            fm_data.append([
+                Paragraph(name,    s_val),
+                Paragraph(art_txt, s_lab),
+                Paragraph(alt_txt, s_val),
+                Paragraph(neu_txt, s_val),
+            ])
+            fm_styles.append(("BACKGROUND", (0, i), (-1, i), farbe))
+        fm_table = Table(fm_data, colWidths=[8.0*cm, 3.0*cm, 3.0*cm, 3.6*cm])
+        fm_table.setStyle(TableStyle(fm_styles))
+        flowables.append(fm_table)
+    else:
+        flowables.append(Paragraph(
+            "  Keine Änderungen an den Futtermitteln.", s_hint))
+
+    flowables.append(Spacer(1, 3*mm))
+
+    # ── Nährstoff-Schlüsselwerte: Vorher vs. Nachher
+    naehr_vergleich = [
+        ("Energie",    "MJ/Tag",
+         ist_ist.energie_mj,   ist_plan.energie_mj,   bedarf.energie_mj),
+        ("Rohprotein", "g/Tag",
+         ist_ist.rohprotein_g, ist_plan.rohprotein_g,  bedarf.rp_g),
+        ("Selen",      "mg/Tag",
+         ist_ist.selen_mg,     ist_plan.selen_mg,      bedarf.selen_mg),
+        ("Kupfer",     "mg/Tag",
+         ist_ist.kupfer_mg,    ist_plan.kupfer_mg,     bedarf.kupfer_mg),
+        ("Vit. E",     "mg/Tag",
+         ist_ist.vit_e_mg,     ist_plan.vit_e_mg,      bedarf.vit_e_mg),
+        ("Ca:P", "Ratio",
+         (ist_ist.calcium_g / ist_ist.phosphor_g if ist_ist.phosphor_g > 0 else 0),
+         (ist_plan.calcium_g / ist_plan.phosphor_g if ist_plan.phosphor_g > 0 else 0),
+         None),
+    ]
+    if bedarf.nsc_max_pct:
+        naehr_vergleich.append(
+            ("NSC", "% TS",
+             ist_ist.nsc_pct_von_ts, ist_plan.nsc_pct_von_ts,
+             bedarf.nsc_max_pct))
+
+    _wh2 = {"fontName": "Helvetica-Bold", "fontSize": 9, "textColor": WEISS}
+    n_hdr = [
+        Paragraph("Nährstoff", ParagraphStyle("_ak_nh1", **_wh2)),
+        Paragraph("Vorher",    ParagraphStyle("_ak_nh2", **_wh2)),
+        Paragraph("Nachher",   ParagraphStyle("_ak_nh3", **_wh2)),
+        Paragraph("Bedarf",    ParagraphStyle("_ak_nh4", **_wh2)),
+        Paragraph("Trend",     ParagraphStyle("_ak_nh5", **_wh2)),
+    ]
+    n_data   = [n_hdr]
+    n_styles = [
+        ("BACKGROUND",    (0, 0), (-1, 0), colors.HexColor("#4A90D9")),
+        ("FONTSIZE",      (0, 0), (-1, -1), 9),
+        ("GRID",          (0, 0), (-1, -1), 0.4, colors.lightgrey),
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+        ("TOPPADDING",    (0, 0), (-1, -1), 2),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+        ("ALIGN",         (1, 0), (-1, -1), "CENTER"),
+    ]
+
+    for i, (name, einheit, ist_v, plan_v, bed_v) in enumerate(naehr_vergleich, 1):
+        if bed_v is not None and bed_v > 0:
+            abstand_ist  = abs(ist_v  - bed_v) / bed_v
+            abstand_plan = abs(plan_v - bed_v) / bed_v
+            if abstand_plan < abstand_ist - 0.03:
+                trend    = "▲ besser"
+                trend_bg = GRUEN_BG
+            elif abstand_plan > abstand_ist + 0.03:
+                trend    = "▼ schlechter"
+                trend_bg = ROT_BG
+            else:
+                trend    = "→ gleich"
+                trend_bg = colors.white
+        else:
+            delta    = plan_v - ist_v
+            pfeil_t  = "▲" if delta > 0 else "▼"
+            trend    = f"{pfeil_t} {abs(delta):.1f}"
+            trend_bg = GELB_BG
+
+        if einheit == "Ratio":
+            ist_str  = f"{ist_v:.2f}:1"
+            plan_str = f"{plan_v:.2f}:1"
+            bed_str  = "1.5–2.5:1"
+        elif einheit in ("mg/Tag", "mg"):
+            ist_str  = f"{ist_v:.1f}"
+            plan_str = f"{plan_v:.1f}"
+            bed_str  = f"{bed_v:.1f}" if bed_v else "—"
+        else:
+            ist_str  = f"{ist_v:.1f}"
+            plan_str = f"{plan_v:.1f}"
+            bed_str  = f"{bed_v:.1f}" if bed_v else "—"
+
+        row_bg = colors.white if i % 2 == 1 else colors.HexColor("#F5F5F0")
+        n_data.append([
+            Paragraph(f"{name} ({einheit})", s_val),
+            Paragraph(ist_str,  s_val),
+            Paragraph(plan_str, s_val),
+            Paragraph(bed_str,  s_val),
+            Paragraph(trend,    s_lab),
+        ])
+        n_styles.append(("BACKGROUND", (0, i), (3, i), row_bg))
+        n_styles.append(("BACKGROUND", (4, i), (4, i), trend_bg))
+
+    n_table = Table(n_data, colWidths=[4.5*cm, 2.8*cm, 2.8*cm, 2.8*cm, 4.7*cm])
+    n_table.setStyle(TableStyle(n_styles))
+    flowables.append(n_table)
+    flowables.append(Spacer(1, 2*mm))
+
+    # Legende
+    flowables.append(Paragraph(
+        "✚ Grün = neu hinzugefügt  |  ✕ Rot = entfernt"
+        "  |  ▲▼ Gelb = Menge geändert"
+        "      Trend: ▲ besser = näher am GfE-Bedarf",
+        ParagraphStyle("_ak_leg", fontSize=7.5, textColor=colors.grey, leading=11),
+    ))
+
+    return flowables
+
+
+# ---------------------------------------------------------------------------
+# Vorher/Nachher PDF — Teil 2: Hauptfunktion
+# ---------------------------------------------------------------------------
+
+def export_vorher_nachher_pdf(pferd: dict, bedarf,
+                               ist_ist, positionen_ist, ration_meta_ist,
+                               ist_plan, positionen_plan, ration_meta_plan,
+                               differenz_ist, differenz_plan,
+                               ziel_pfad: str):
+    """
+    2-seitiger Vorher/Nachher-Export:
+      Seite 1 = IST-Ration (mit Markierungen was sich ändert)
+      Seite 2 = Änderungs-Übersicht + PLAN-Ration
+    Ausgelegt für Duplexdruck (beidseitig, lange Seite).
+    """
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib.units import cm
+        from reportlab.platypus import SimpleDocTemplate, PageBreak, Paragraph, Spacer
+        from reportlab.lib import colors
+    except ImportError:
+        raise RuntimeError("reportlab ist nicht installiert.")
+
+    PAGE_W = A4[0] - 1.5*cm - 1.5*cm
+    doc = SimpleDocTemplate(ziel_pfad, pagesize=A4,
+                            leftMargin=1.5*cm, rightMargin=1.5*cm,
+                            topMargin=1.5*cm, bottomMargin=1.5*cm)
+    styles = getSampleStyleSheet()
+
+    # Seite 1 — IST-Ration mit Markierungen (was verschwindet im Plan)
+    story = _baue_rations_seite(
+        pferd, bedarf, ist_ist, differenz_ist,
+        positionen_ist, ration_meta_ist, PAGE_W, styles,
+        vergleich_positionen=positionen_plan,
+    )
+
+    story.append(PageBreak())
+
+    # Seite 2 — Änderungs-Übersicht (oben) + PLAN-Ration
+    story += _baue_aenderungs_uebersicht(
+        positionen_ist, positionen_plan,
+        ist_ist, ist_plan, bedarf, styles, PAGE_W,
+    )
+    story += _baue_rations_seite(
+        pferd, bedarf, ist_plan, differenz_plan,
+        positionen_plan, ration_meta_plan, PAGE_W, styles,
+        vergleich_positionen=positionen_ist,
+    )
+
+    # Druckhinweis als Fußzeile
+    story.append(Spacer(1, 0.3*cm))
+    story.append(Paragraph(
+        "Dieses Dokument bitte beidseitig drucken: "
+        "Vorderseite = Ist-Zustand  |  Rückseite = Empfehlung",
+        ParagraphStyle("_vn_fuss", parent=styles["Normal"],
+                       fontSize=7.5, textColor=colors.grey),
+    ))
+
+    doc.build(story)
+
+
+# ---------------------------------------------------------------------------
+# PDF Export — thin wrapper (delegiert an _baue_rations_seite)
+# ---------------------------------------------------------------------------
+
+def export_pdf(pferd: dict, bedarf, ist, differenz,
+               positionen: list, ziel_pfad: str,
+               ration_meta: dict = None):
+    """Exportiert die Rationsauswertung als PDF."""
+    try:
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.styles import getSampleStyleSheet
+        from reportlab.lib.units import cm
+        from reportlab.platypus import SimpleDocTemplate
+    except ImportError:
+        raise RuntimeError("reportlab ist nicht installiert.")
+
+    PAGE_W = A4[0] - 1.5*cm - 1.5*cm
+    doc = SimpleDocTemplate(ziel_pfad, pagesize=A4,
+                            leftMargin=1.5*cm, rightMargin=1.5*cm,
+                            topMargin=1.5*cm, bottomMargin=1.5*cm)
+    styles = getSampleStyleSheet()
+    story = _baue_rations_seite(pferd, bedarf, ist, differenz, positionen,
+                                 ration_meta, PAGE_W, styles)
     doc.build(story)
 
 
