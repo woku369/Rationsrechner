@@ -1,6 +1,6 @@
 # Rationsrechner für Pferde — Bedienungsanleitung
 
-> Version 0.5 | Stand: März 2026
+> Version 0.7 | Stand: März 2026
 > Grundlage: GfE Empfehlungen zur Energie- und Nährstoffversorgung der Pferde, 6. Auflage (2014)
 
 ---
@@ -14,7 +14,7 @@
 5. Rationsrechner bedienen
 6. Nährstoffvergleich interpretieren
 7. Optimierungsassistent
-8. Exports (PDF, Excel, Stallzettel)
+8. Exports (PDF, Excel, Stallzettel, Vorher/Nachher)
 9. Heuqualitäten & Schätzwerte
 10. Diagnosen richtig eingeben
 11. Weide & Paddock einstellen
@@ -178,9 +178,33 @@ Sommer- und Winterration getrennt hinterlegt werden.
 dieses Pferd und diese Saison. Beim nächsten Öffnen wird sie automatisch
 geladen.
 
-### Rationsverlauf
-"📈 Verlauf" zeigt alle gespeicherten Schemata mit Datum und Energie-Wert.
-Snapshot wird automatisch bei jeder Schema-Speicherung angelegt.
+Der Status-Badge (grün = **IST**, gelb = **PLAN**, grau = **Archiv**)
+zeigt oben im Rationsrechner den Zustand der zuletzt geladenen Ration.
+
+### Plan-Ration speichern
+„💾 Plan speichern“ speichert die aktuelle Ration als **Beratungsempfehlung
+(Plan)**. Eine Plan-Ration ersetzt die Ist-Ration nicht — sie kann später
+über den Timeline-Dialog als neuer Ist-Zustand übernommen werden.
+
+**Typischer Beratungs-Workflow:**
+1. Ist-Ration des Pferdes einstellen und als Ist-Schema speichern
+2. Ration optimieren (z. B. andere Mengen, anderes Supplement)
+3. Als Plan speichern
+4. „📈 Verlauf“ → Plan auswählen → „Übernehmen“ wenn Kunde zustimmt
+   (bisheriger Ist wird automatisch archiviert)
+5. Vorher/Nachher-PDF für die Kundenmappe exportieren
+
+### Rationsverlauf (Timeline)
+„📈 Verlauf“ zeigt alle gespeicherten Schemata mit Datum, Status und
+Energie-Wert. Farbcodes:
+| Farbe | Status | Bedeutung |
+|---|---|---|
+| Grün | IST | Aktuell umgesetzte Ration |
+| Gelb | PLAN | Beratungsempfehlung, noch nicht umgesetzt |
+| Grau | Archiv | Früherer Zustand, nur zur Dokumentation |
+
+Im Dialog: Zeile anklicken → „In Rechner laden“ lädt die Ration in den
+Rationsrechner. Bei Plan-Einträgen zusätzlich: „Übernehmen als Ist“.
 
 ---
 
@@ -263,6 +287,9 @@ Vollständiger Bericht: Pferdedetails, Bedarfsberechnungsgrundlage,
 Nährstoffvergleichstabelle, Warnhinweise.
 Geeignet für Tierarztgespräche und Kundenmappe.
 
+Der Statusblock oben im PDF zeigt, ob es sich um ein **Ist**-, **Plan**-
+oder **Archiv**-Dokument handelt.
+
 ### Excel-Export ("📊 Excel")
 Tabellarischer Nährstoffvergleich, alle Werte numerisch.
 Geeignet für eigene Weiterverarbeitung und Dokumentation.
@@ -276,8 +303,21 @@ A4-PDF in großer Schrift — für den Aushang im Stall:
 Ideal für Stallpersonal das die Fütterung übernimmt.
 
 ### Erhebungsblatt ("📋 Erhebungsblatt")
-Leeres Formular zum Ausfüllen im Stall (Ist-Status-Erhebung bei Erstberatung).
-Ausdruck mitbringen, handschriftlich ausfüllen, dann in die App eingeben.
+Leeres 2-seitiges Formular zum Ausfüllen im Stall (Ist-Status-Erhebung
+bei Erstberatung). Ausdruck mitbringen, handschriftlich ausfüllen,
+dann in die App eingeben.
+
+### Vorher/Nachher-PDF ("📄 PDF" + Checkbox "Vorher/Nachher")
+Erstellt einen zweiseitigen Vergleichs-Bericht: Ist-Ration (Seite 1)
+vs. Plan-Ration (Seite 2) plus eine Änderungsübersicht mit allen
+Mengendifferenzen und Nährstoffvergleich Ist/Plan.
+
+**Voraussetzung:** Es muss eine gespeicherte Plan-Ration für das aktuelle
+Pferd und die aktuelle Saison vorhanden sein. Die Checkbox "Vorher/Nachher"
+ist grau (inaktiv) wenn kein Plan existiert.
+
+**Typischer Anwendungsfall:** Nach dem Beratungsgespräch ausdrucken und
+dem Kunden mitgeben damit er sieht was sich ändert.
 
 ---
 
@@ -426,6 +466,16 @@ zusätzlichen NSC-Zufuhr.
 
 **App startet nicht / schwarzes Fenster**
 → error.log prüfen: %APPDATA%\Rationsrechner\error.log
+
+**Timeline öffnet sich nicht / App friert ein**
+→ Dasselbe error.log prüfen. Ab v0.7 erscheint außerdem ein Fehler-Dialog
+   mit dem genauen Fehlertext wenn der Timeline-Button einen Absturz auslöst.
+   Häufige Ursachen: kein Pferd ausgewählt, Datenbank-Migration fehlt.
+   Lösung: App neu starten, error.log dem Entwickler schicken.
+
+**„Vorher/Nachher“-Checkbox ist grau**
+→ Für dieses Pferd und diese Saison ist kein Plan-Schema gespeichert.
+   Erst eine Ration als Plan speichern, dann wird die Checkbox aktiv.
 
 **Futtermittel erscheinen gelb markiert**
 → Analyse unvollständig (Spurenelemente fehlen).

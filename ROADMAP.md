@@ -1,6 +1,6 @@
 # Rationsrechner für Pferde — Roadmap
 
-> Stand: März 2026 | v0.6
+> Stand: März 2026 | v0.7
 > Repository: https://github.com/woku369/Rationsrechner
 
 ---
@@ -32,7 +32,7 @@ Die App wächst mit der Datenlage mit.
 
 ---
 
-## Aktueller Stand (v0.5 — März 2026)
+## Aktueller Stand (v0.7 — März 2026)
 
 | Modul | Status |
 |---|---|
@@ -67,6 +67,13 @@ Die App wächst mit der Datenlage mit.
 | Stallzettel-Export Crash-Fix | ✅ fertig (v0.6) |
 | Methionin in heu_als_position() | ✅ fertig (v0.6) |
 | Bedienungsanleitung (ANLEITUNGEN.md + Sidebar-Tab) | ✅ fertig (v0.6) |
+| Erhebungsblatt v2 (2-seitig: Bestand + Analyse-Abschnitt) | ✅ fertig (v0.7) |
+| Ist/Plan/Archiv-Workflow (DB-Status + Timeline-Dialog) | ✅ fertig (v0.7) |
+| Status-Badge im Rationsrechner (Ist / Plan / Archiv-Label) | ✅ fertig (v0.7) |
+| Vorher/Nachher-PDF Export (Ist vs. Plan + Änderungsübersicht) | ✅ fertig (v0.7) |
+| Globaler Exception-Handler (Fehler-Dialog + Log bei EXE-Crash) | ✅ fertig (v0.7) |
+| pytest-Tests auf 35 erweitert | ✅ fertig (v0.7) |
+| hiddenimports aller Views in PyInstaller-Spec | ✅ fertig (v0.7) |
 
 ---
 
@@ -101,6 +108,7 @@ Die App wächst mit der Datenlage mit.
 ### 1.8 Automatische Tests
 - [x] pytest, test_bedarfsberechnung.py (17 Tests), test_rationsrechner.py (5 Tests) — v0.5/v0.6
 - [x] tests/test_optimierung.py (11 Tests) — v0.6
+- [x] **35 Tests gesamt** (v0.7)
 - [ ] GitHub Actions Workflow
 
 ### 1.9 Win64-Standalone-EXE (PyInstaller) — v0.6 ✅
@@ -134,6 +142,8 @@ pyinstaller rationsrechner.spec
 | 3 | Seed- vs. Benutzerdaten | .db im Bundle = Stammdaten; beim 1. Start nach APPDATA kopieren |
 | 4 | reportlab / openpyxl | Werden automatisch erkannt wenn im venv installiert |
 | 5 | Qt-Plugins | PyInstaller bündelt qwindows.dll automatisch |
+| 6 | Lazy imports in Funktionskörpern (views.*) | Alle Views explizit in hiddenimports im Spec aufführen |
+| 7 | Unbehandelte Qt-Slot-Exception → stiller Crash bei --windowed | Globaler sys.excepthook in main.py + try/except pro Dialog |
 
 ---
 
@@ -143,11 +153,14 @@ pyinstaller rationsrechner.spec
 
 ### 2.1 Verlauf der Rationsänderungen
 - [x] DB-Tabelle rations_verlauf, automatisches Speichern, einfacher Dialog — v0.5
-- [ ] Verlaufs-Dialog: Vergleich zweier Rationen nebeneinander
+- [x] Ist/Plan/Archiv-Workflow: Status-Feld in DB, automatisches Archivieren beim Überschreiben — v0.7
+- [x] Timeline-Dialog: alle Schemata (Ist/Plan/Archiv) farbcodiert, Plan → Ist übernehmen, In Rechner laden — v0.7
+- [x] Vorher/Nachher-PDF: Ist vs. Plan mit Änderungsübersicht und Nährstoffvergleich — v0.7
 - [ ] BCS-Verlauf (Gewicht + BCS-Note über Zeit)
 
 ### 2.2 Druckbares Fütterungsprotokoll
 - [x] Stallzettel PDF (Futtermittel, Mengen, Mahlzeiten) — v0.5
+- [x] Vorher/Nachher-PDF mit Statusblock, Änderungsübersicht, Nährstoffvergleich Ist/Plan — v0.7
 - [ ] Diagnose-Hinweise direkt auf dem Stallzettel (EMS, Hufrehe)
 - [ ] Wochenübersicht: alle Pferde eines Kunden, 7-Tage-Schema
 
