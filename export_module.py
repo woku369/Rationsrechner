@@ -11,11 +11,80 @@ log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
+# Status-Block Hilfsfunktion (für alle Export-Formate)
+# ---------------------------------------------------------------------------
+
+def _status_block(pferd: dict, ration_meta: dict, page_width, styles) -> list:
+    """
+    Gibt einen farbigen Status-Block als Liste von Flowables zurück.
+    ration_meta: dict mit keys status, kommentar, geaendert_am
+    """
+    try:
+        from reportlab.platypus import Table, TableStyle, Paragraph, Spacer
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.lib import colors
+        from reportlab.lib.units import cm, mm
+    except ImportError:
+        return []
+
+    STATUS_FARBEN = {
+        "Ist":    (colors.HexColor("#D4EDDA"), colors.HexColor("#1A5C2E")),
+        "Plan":   (colors.HexColor("#FFF3CD"), colors.HexColor("#7D5A00")),
+        "Archiv": (colors.HexColor("#E9ECEF"), colors.HexColor("#444444")),
+    }
+    STATUS_LABELS = {
+        "Ist":    "\u2713  IST-RATION",
+        "Plan":   "\U0001f4cb  EMPFEHLUNG / PLAN",
+        "Archiv": "\U0001f4c1  ARCHIVDOKUMENT",
+    }
+    STATUS_HINWEISE = {
+        "Ist":    "Diese Ration entspricht dem aktuell gef\u00fctterten Ist-Zustand.",
+        "Plan":   "Diese Ration ist eine Beratungsempfehlung \u2014 noch nicht umgesetzt.",
+        "Archiv": "Dieses Dokument zeigt einen fr\u00fcheren F\u00fctterungszustand (Archiv).",
+    }
+
+    status    = ration_meta.get("status", "Ist")
+    bg, fg    = STATUS_FARBEN.get(status, STATUS_FARBEN["Ist"])
+    label     = STATUS_LABELS.get(status, status)
+    hinweis   = STATUS_HINWEISE.get(status, "")
+    kommentar = ration_meta.get("kommentar", "") or ""
+    datum     = (ration_meta.get("geaendert_am", "")[:10]
+                 .replace("-", ".") or "\u2014")
+
+    s_status = ParagraphStyle("_sst", fontName="Helvetica-Bold",
+                              fontSize=11, textColor=fg)
+    s_info   = ParagraphStyle("_si",  fontName="Helvetica",
+                              fontSize=8.5, textColor=fg, leading=12)
+
+    zeile2 = f"Datum: {datum}"
+    if kommentar:
+        zeile2 += f"  |  {kommentar}"
+
+    block = Table([
+        [Paragraph(label, s_status),
+         Paragraph(f"{hinweis}<br/>{zeile2}", s_info)],
+    ], colWidths=[5.5*cm, page_width - 5.5*cm],
+       rowHeights=[14*mm])
+    block.setStyle(TableStyle([
+        ("BACKGROUND",    (0, 0), (-1, -1), bg),
+        ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
+        ("LEFTPADDING",   (0, 0), (0, -1),  8),
+        ("RIGHTPADDING",  (-1, 0), (-1, -1), 8),
+        ("TOPPADDING",    (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LINEABOVE",     (0, 0), (-1, 0),  1.5, fg),
+        ("LINEBELOW",     (0, 0), (-1, -1), 1.5, fg),
+    ]))
+    return [block, Spacer(1, 3*mm)]
+
+
+# ---------------------------------------------------------------------------
 # XLSX Export
 # ---------------------------------------------------------------------------
 
 def export_xlsx(pferd: dict, bedarf, ist, differenz,
-                positionen: list, ziel_pfad: str):
+                positionen: list, ziel_pfad: str,
+                ration_meta: dict = None):
     """Exportiert die Rationsauswertung als Excel-Datei."""
     try:
         import openpyxl
@@ -50,7 +119,41 @@ def export_xlsx(pferd: dict, bedarf, ist, differenz,
             cell.alignment = Alignment(horizontal="center" if col > 1 else "left")
         return row + 1
 
-    row = 1
+    # Status-Kopfzeile (wenn Rations-Metadaten vorhanden)
+    start_row = 1
+    if ration_meta:
+        from openpyxl.styles import PatternFill as _PF, Font as _FNT, Alignment as _AL
+        _STATUS_FILLS = {
+            "Ist":    ("D4EDDA", "1A5C2E"),
+            "Plan":   ("FFF3CD", "7D5A00"),
+            "Archiv": ("E9ECEF", "444444"),
+        }
+        _STATUS_TEXT = {
+            "Ist":    "IST-RATION",
+            "Plan":   "EMPFEHLUNG / PLAN \u2014 NOCH NICHT UMGESETZT",
+            "Archiv": "ARCHIVDOKUMENT",
+        }
+        _status    = ration_meta.get("status", "Ist")
+        _bg, _fg   = _STATUS_FILLS.get(_status, _STATUS_FILLS["Ist"])
+        _label     = _STATUS_TEXT.get(_status, _status)
+        _kommentar = ration_meta.get("kommentar", "") or ""
+        _datum     = ration_meta.get("geaendert_am", "")[:10].replace("-", ".") or "\u2014"
+        _num_sp    = 7
+        ws["A1"] = _label
+        ws["A1"].fill = _PF("solid", fgColor=_bg)
+        ws["A1"].font = _FNT(bold=True, color=_fg, size=11)
+        ws["A1"].alignment = _AL(vertical="center")
+        ws.row_dimensions[1].height = 22
+        ws["A2"] = f"Datum: {_datum}" + (f"  |  {_kommentar}" if _kommentar else "")
+        ws["A2"].fill = _PF("solid", fgColor=_bg)
+        ws["A2"].font = _FNT(color=_fg, size=9)
+        ws["A2"].alignment = _AL(vertical="center")
+        ws.row_dimensions[2].height = 16
+        ws.merge_cells(f"A1:{chr(64 + _num_sp)}1")
+        ws.merge_cells(f"A2:{chr(64 + _num_sp)}2")
+        start_row = 3
+
+    row = start_row
 
     # Titel
     ws.merge_cells(f"A{row}:F{row}")
@@ -150,7 +253,8 @@ def export_xlsx(pferd: dict, bedarf, ist, differenz,
 # ---------------------------------------------------------------------------
 
 def export_pdf(pferd: dict, bedarf, ist, differenz,
-               positionen: list, ziel_pfad: str):
+               positionen: list, ziel_pfad: str,
+               ration_meta: dict = None):
     """Exportiert die Rationsauswertung als PDF."""
     try:
         from reportlab.lib.pagesizes import A4
@@ -194,6 +298,11 @@ def export_pdf(pferd: dict, bedarf, ist, differenz,
         f"Pferd: <b>{pferd.get('name','')}</b>",
         style_normal))
     story.append(Spacer(1, 0.2*cm))
+
+    # Status-Block (wenn Rations-Metadaten übergeben wurden)
+    if ration_meta:
+        PAGE_W = A4[0] - 1.5*cm - 1.5*cm
+        story += _status_block(pferd, ration_meta, PAGE_W, styles)
 
     # â”€â”€ Pferdedaten-Kasten â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     story.append(Paragraph("Pferdeinfo", style_h2))
@@ -963,6 +1072,7 @@ def export_stallzettel_pdf(
     bedarf,
     ist,
     pfad: str,
+    ration_meta: dict = None,
 ):
     """
     Erstellt einen kompakten A4-Stallzettel mit FÃ¼tterungsplan.
@@ -1026,6 +1136,21 @@ def export_stallzettel_pdf(
         s_sub))
     story.append(HRFlowable(width="100%", thickness=1,
                             color=DUNKELBLAU, spaceAfter=4*mm))
+
+    # Status-Block (wenn Rations-Metadaten übergeben wurden)
+    if ration_meta:
+        PAGE_W = A4[0] - 2*cm - 2*cm
+        story += _status_block(pferd, ration_meta, PAGE_W, styles)
+        # Bei Plan: zusätzlicher Hinweis-Text in Orange
+        if ration_meta.get("status") == "Plan":
+            story.append(Paragraph(
+                "\u26a0  Dies ist eine Beratungsempfehlung \u2014 bitte erst umsetzen "
+                "wenn der \u00dcbergang mit dem Berater abgestimmt wurde.",
+                ParagraphStyle("_warn", fontName="Helvetica-Bold",
+                               fontSize=9, textColor=colors.HexColor("#7D5A00"),
+                               backColor=colors.HexColor("#FFF3CD"),
+                               borderPadding=6)))
+            story.append(Spacer(1, 3*mm))
 
     # â”€â”€ Heu â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
     story.append(Paragraph("Grundfutter (Heu)", s_head.__class__(

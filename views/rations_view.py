@@ -28,9 +28,15 @@ FARBE_UEBER   = QColor("#FFF3CD")   # Gelb: deutliche Überversorgung
 FARBE_LIMIT   = QColor("#FF6B6B")   # Dunkelrot: Limit überschritten
 FARBE_HEADER  = QColor("#2E4057")
 
+STATUS_STIL = {
+    "Ist":    ("\u2713 IST-RATION",   "#D4EDDA", "#1A5C2E"),  # gr\u00fcn
+    "Plan":   ("\U0001f4cb PLAN",       "#FFF3CD", "#7D5A00"),  # gelb
+    "Archiv": ("\U0001f4c1 ARCHIV",    "#E9ECEF", "#444444"),  # grau
+}
+
 
 # ---------------------------------------------------------------------------
-# Stockmaß-Referenzwerte: Körperindex (KI) = kg / Stockmaß_m²
+# Stockma\u00df-Referenzwerte: K\u00f6rperindex (KI) = kg / Stockma\u00df_m\u00b2
 # ---------------------------------------------------------------------------
 # Reihenfolge: spezifischere Namen zuerst (werden bei Suche priorisiert)
 _STOCKMASS_REFERENZ = [
@@ -138,6 +144,9 @@ class RationsView(QWidget):
         self._rations_positionen = []   # list of (db_row, menge_kg)
         self._aktuelles_pferd = None
         self._aktueller_saison = 'Ganzjahr'
+        self._aktueller_status       = "Ist"
+        self._aktueller_kommentar    = ""
+        self._aktuelles_schema_datum = ""
         self._setup_ui()
 
     def _setup_ui(self):
@@ -159,9 +168,31 @@ class RationsView(QWidget):
         self.pferd_combo.currentIndexChanged.connect(self._pferd_gewaehlt)
         top_lo.addWidget(self.pferd_combo)
 
+        self.status_badge = QLabel("")
+        self.status_badge.setFixedHeight(24)
+        self.status_badge.setContentsMargins(8, 2, 8, 2)
+        self.status_badge.setVisible(False)
+        top_lo.addWidget(self.status_badge)
+
         self.bedarf_info = QLabel("")
         self.bedarf_info.setObjectName("info_label")
         top_lo.addWidget(self.bedarf_info, stretch=1)
+
+        timeline_btn_tb = QPushButton("📅 Timeline")
+        timeline_btn_tb.setFixedWidth(100)
+        timeline_btn_tb.setToolTip(
+            "Alle Rationen dieses Pferdes — Ist, Pläne, Archiv.\n"
+            "Pläne können hier als Ist übernommen werden.")
+        timeline_btn_tb.clicked.connect(self._oeffne_timeline)
+        top_lo.addWidget(timeline_btn_tb)
+
+        opt_btn = QPushButton("🔍 Optimierung")
+        opt_btn.setFixedWidth(120)
+        opt_btn.setStyleSheet(
+            "background:#2E4057; color:white; border-radius:4px; padding:3px;"
+        )
+        opt_btn.clicked.connect(self._oeffne_optimierungsassistent)
+        top_lo.addWidget(opt_btn)
 
         pdf_btn = QPushButton("📄 PDF")
         pdf_btn.setFixedWidth(90)
@@ -172,16 +203,9 @@ class RationsView(QWidget):
         stall_btn = QPushButton("🐴 Stallzettel")
         stall_btn.setFixedWidth(110)
         stall_btn.clicked.connect(lambda: self._exportieren("stallzettel"))
-        opt_btn = QPushButton("🔍 Optimierungsassistent")
-        opt_btn.setFixedWidth(190)
-        opt_btn.setStyleSheet(
-            "background:#2E4057; color:white; border-radius:4px; padding:3px;"
-        )
-        opt_btn.clicked.connect(self._oeffne_optimierungsassistent)
         top_lo.addWidget(pdf_btn)
         top_lo.addWidget(xlsx_btn)
         top_lo.addWidget(stall_btn)
-        top_lo.addWidget(opt_btn)
         layout.addLayout(top_lo)
 
         # ── Stockmaß-Bewertung (erscheint wenn Stockmaß hinterlegt) ──
@@ -333,45 +357,39 @@ class RationsView(QWidget):
         self._saison_gruppe.buttonClicked.connect(self._saison_gewechselt)
         layout.addLayout(saison_lo)
 
-        # ---- Ist-Schema-Leiste ----------------------------------------
-        schema_lo = QHBoxLayout()
+        # ---- Ist-Schema-Leiste (zwei Zeilen) --------------------------------
+        aktions_lo = QHBoxLayout()
+
+        leeren_btn = QPushButton("↺ Leeren")
+        leeren_btn.setToolTip("Ansicht leeren — Schema bleibt gespeichert")
+        leeren_btn.clicked.connect(self._ration_leeren)
+        aktions_lo.addWidget(leeren_btn)
+
+        aktions_lo.addStretch()
+
+        self.plan_btn = QPushButton("📋 Als Plan speichern")
+        self.plan_btn.setStyleSheet(
+            "background:#BA7517; color:white; border-radius:4px; padding:4px 10px;")
+        self.plan_btn.setToolTip(
+            "Speichert die aktuelle Ration als Beratungsempfehlung (Plan).\n"
+            "Der Plan wird erst Ist wenn der Besitzer ihn umsetzt.")
+        self.plan_btn.clicked.connect(self._plan_speichern)
+        aktions_lo.addWidget(self.plan_btn)
+
+        self.ist_btn = QPushButton("💾 Als Ist speichern")
+        self.ist_btn.setStyleSheet(
+            "background:#1A5C2E; color:white; border-radius:4px; padding:4px 10px;")
+        self.ist_btn.setToolTip(
+            "Speichert als aktuellen Ist-Zustand.\n"
+            "Bisheriger Ist wird archiviert (nicht gelöscht).")
+        self.ist_btn.clicked.connect(self._schema_speichern)
+        aktions_lo.addWidget(self.ist_btn)
+
+        layout.addLayout(aktions_lo)
+
         self.schema_info_label = QLabel("Kein Ist-Schema gespeichert")
         self.schema_info_label.setObjectName("info_label")
-        schema_lo.addWidget(self.schema_info_label)
-        schema_lo.addStretch()
-
-        leeren_btn = QPushButton("\u21ba Leeren")
-        leeren_btn.setToolTip("Ration leeren (gespeichertes Schema bleibt erhalten)")
-        leeren_btn.clicked.connect(self._ration_leeren)
-        schema_lo.addWidget(leeren_btn)
-
-        speichern_btn = QPushButton("💾 Ist-Schema speichern")
-        speichern_btn.setToolTip(
-            "Speichert die aktuelle Ration als Ist-Schema für dieses Pferd (je Saison getrennt).\n"
-            "Wird beim nächsten Öffnen automatisch geladen.")
-        speichern_btn.clicked.connect(self._schema_speichern)
-        schema_lo.addWidget(speichern_btn)
-
-        plan_btn = QPushButton("📋 Als Plan speichern")
-        plan_btn.setToolTip(
-            "Speichert die aktuelle Ration als Empfehlung (Plan).\n"
-            "Der Plan wird NICHT sofort als Ist übernommen.\n"
-            "Erst wenn der Besitzer die Änderung umsetzt: Timeline → 'Als Ist übernehmen'.")
-        plan_btn.clicked.connect(self._plan_speichern)
-        schema_lo.addWidget(plan_btn)
-
-        verlauf_btn = QPushButton("📈 Verlauf")
-        verlauf_btn.setFixedWidth(90)
-        verlauf_btn.setToolTip("Gespeicherte Rationsverläufe anzeigen")
-        verlauf_btn.clicked.connect(self._oeffne_verlauf)
-        schema_lo.addWidget(verlauf_btn)
-
-        timeline_btn = QPushButton("📅 Timeline")
-        timeline_btn.setFixedWidth(90)
-        timeline_btn.setToolTip("Alle Rationen dieses Pferdes: Ist, Plan, Archiv")
-        timeline_btn.clicked.connect(self._oeffne_timeline)
-        schema_lo.addWidget(timeline_btn)
-        layout.addLayout(schema_lo)
+        layout.addWidget(self.schema_info_label)
 
         # Summen
         self.summen_label = QLabel("")
@@ -428,6 +446,19 @@ class RationsView(QWidget):
         layout.addWidget(self.warn_label)
 
         return widget
+
+    # ----------------------------------------------------------------
+    # Status-Badge
+    # ----------------------------------------------------------------
+
+    def _aktualisiere_status_badge(self, status: str = "Ist"):
+        label, bg, fg = STATUS_STIL.get(status, STATUS_STIL["Ist"])
+        self.status_badge.setText(label)
+        self.status_badge.setStyleSheet(
+            f"background-color: {bg}; color: {fg}; "
+            f"border-radius: 4px; font-weight: bold; font-size: 11px;"
+        )
+        self.status_badge.setVisible(True)
 
     # ----------------------------------------------------------------
     # Datenladen
@@ -556,7 +587,13 @@ class RationsView(QWidget):
         jetzt = datetime.now().strftime("%d.%m.%Y %H:%M")
         saison_lbl = {'Sommer': '\u2600\ufe0f Sommer', 'Winter': '\u2744\ufe0f Winter'}.get(
             self._aktueller_saison, '\U0001f33f Ganzjahr')
-        self.schema_info_label.setText(f"\u2713 Ist-Schema {saison_lbl} gespeichert: {jetzt}")
+        self._aktueller_status       = "Ist"
+        self._aktueller_kommentar    = kommentar
+        self._aktuelles_schema_datum = datetime.now().isoformat()
+        self._aktualisiere_status_badge("Ist")
+        komm_str = f" — {kommentar}" if kommentar else ""
+        self.schema_info_label.setText(
+            f"{STATUS_STIL['Ist'][0]}  {saison_lbl} vom {jetzt}{komm_str}")
         QMessageBox.information(
             self, "Gespeichert",
             f"Ist-Schema ({saison_lbl}) für \u201e{self._aktuelles_pferd['name']}\u201c gespeichert.\n"
@@ -609,6 +646,10 @@ class RationsView(QWidget):
             heu_preis_kg     = self.heu_preis_spin.value(),
             kommentar        = kommentar or "",
         )
+        self._aktueller_status       = "Plan"
+        self._aktueller_kommentar    = kommentar or ""
+        self._aktuelles_schema_datum = datetime.now().isoformat()
+        self._aktualisiere_status_badge("Plan")
         QMessageBox.information(
             self, "Plan gespeichert",
             f"Plan-Ration gespeichert (ID {plan_id}).\n\n"
@@ -720,7 +761,17 @@ class RationsView(QWidget):
             datum = datum_roh
         saison_lbl = {'Sommer': '\u2600\ufe0f Sommer', 'Winter': '\u2744\ufe0f Winter'}.get(
             ration.get('saison', 'Ganzjahr'), '\U0001f33f Ganzjahr')
-        self.schema_info_label.setText(f"\u2713 Ist-Schema {saison_lbl} vom {datum}")
+        status    = ration.get("status", "Ist")
+        kommentar = ration.get("kommentar", "") or ""
+        komm_str  = f" — {kommentar}" if kommentar else ""
+        self.schema_info_label.setText(
+            f"{STATUS_STIL.get(status, STATUS_STIL['Ist'])[0]}  "
+            f"{saison_lbl} vom {datum}{komm_str}"
+        )
+        self._aktueller_status       = status
+        self._aktueller_kommentar    = kommentar
+        self._aktuelles_schema_datum = ration.get("geaendert_am", "")
+        self._aktualisiere_status_badge(status)
 
     # ----------------------------------------------------------------
     # Positions-Management
@@ -1229,9 +1280,27 @@ class RationsView(QWidget):
                 "Bitte zuerst ein Pferd auswählen und die Ration berechnen.")
             return
 
+        import os
+        ration_meta = {
+            "status":       getattr(self, "_aktueller_status", "Ist"),
+            "kommentar":    getattr(self, "_aktueller_kommentar", ""),
+            "geaendert_am": getattr(self, "_aktuelles_schema_datum", ""),
+        }
+        pferd_name = self._aktuelles_pferd["name"].replace(" ", "_")
+        status     = ration_meta["status"]
+        datum_str  = datetime.now().strftime("%Y%m%d")
+        DATEINAME = {
+            "Ist":    f"{pferd_name}_Ist_{datum_str}",
+            "Plan":   f"{pferd_name}_Plan_{datum_str}",
+            "Archiv": f"{pferd_name}_Archiv_{datum_str}",
+        }
+
         if format == "pdf":
+            vorschlag = os.path.join(
+                os.path.expanduser("~"),
+                DATEINAME.get(status, pferd_name) + ".pdf")
             pfad, _ = QFileDialog.getSaveFileName(
-                self, "PDF speichern", "", "PDF-Dateien (*.pdf)")
+                self, "PDF speichern", vorschlag, "PDF-Dateien (*.pdf)")
             if not pfad:
                 return
             try:
@@ -1242,14 +1311,18 @@ class RationsView(QWidget):
                     self._letztes_ist,
                     self._letzter_diff,
                     self._letzte_positionen,
-                    pfad)
+                    pfad,
+                    ration_meta=ration_meta)
                 QMessageBox.information(self, "Erfolg", f"PDF gespeichert:\n{pfad}")
             except Exception as e:
                 QMessageBox.critical(self, "Fehler", str(e))
 
         elif format == "xlsx":
+            vorschlag = os.path.join(
+                os.path.expanduser("~"),
+                DATEINAME.get(status, pferd_name) + ".xlsx")
             pfad, _ = QFileDialog.getSaveFileName(
-                self, "Excel speichern", "", "Excel-Dateien (*.xlsx)")
+                self, "Excel speichern", vorschlag, "Excel-Dateien (*.xlsx)")
             if not pfad:
                 return
             try:
@@ -1260,14 +1333,18 @@ class RationsView(QWidget):
                     self._letztes_ist,
                     self._letzter_diff,
                     self._letzte_positionen,
-                    pfad)
+                    pfad,
+                    ration_meta=ration_meta)
                 QMessageBox.information(self, "Erfolg", f"Excel gespeichert:\n{pfad}")
             except Exception as e:
                 QMessageBox.critical(self, "Fehler", str(e))
 
         elif format == "stallzettel":
+            vorschlag = os.path.join(
+                os.path.expanduser("~"),
+                DATEINAME.get(status, pferd_name) + "_Stallzettel.pdf")
             pfad, _ = QFileDialog.getSaveFileName(
-                self, "Stallzettel speichern", "", "PDF-Dateien (*.pdf)")
+                self, "Stallzettel speichern", vorschlag, "PDF-Dateien (*.pdf)")
             if not pfad:
                 return
             try:
@@ -1282,9 +1359,9 @@ class RationsView(QWidget):
                     bedarf=self._letzter_bedarf,
                     ist=self._letztes_ist,
                     pfad=pfad,
+                    ration_meta=ration_meta,
                 )
                 QMessageBox.information(self, "Fertig", f"Stallzettel gespeichert:\n{pfad}")
-                import os
                 if os.sys.platform == "win32":
                     os.startfile(pfad)
             except Exception as e:
