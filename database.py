@@ -79,6 +79,21 @@ def init_db():
             conn.execute("ALTER TABLE rationen ADD COLUMN heu_preis_kg REAL DEFAULT 0.0")
         except Exception:
             pass
+        # Migration: Rations-Workflow (Ist / Plan / Archiv)
+        for col, typ in [
+            ("status",        "TEXT DEFAULT 'Ist'"),
+            ("vorgaenger_id", "INTEGER"),
+            ("kommentar",     "TEXT"),
+        ]:
+            try:
+                conn.execute(f"ALTER TABLE rationen ADD COLUMN {col} {typ}")
+            except Exception:
+                pass
+        # Bestehende Ist-Schemata auf status='Ist' setzen (Bestand)
+        conn.execute(
+            "UPDATE rationen SET status = 'Ist' WHERE bezeichnung = 'Ist-Schema'"
+            " AND (status IS NULL OR status = '')"
+        )
         # Migration: pferde — Stockmaß in cm (optional)
         try:
             conn.execute("ALTER TABLE pferde ADD COLUMN stockmass_cm REAL")
@@ -371,6 +386,9 @@ def _create_tables(conn: sqlite3.Connection):
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         pferd_id        INTEGER NOT NULL REFERENCES pferde(id) ON DELETE CASCADE,
         bezeichnung     TEXT NOT NULL,
+        status          TEXT NOT NULL DEFAULT 'Ist',
+        vorgaenger_id   INTEGER REFERENCES rationen(id),
+        kommentar       TEXT,
         erstellt_am     TEXT DEFAULT (datetime('now')),
         geaendert_am    TEXT DEFAULT (datetime('now')),
         notiz           TEXT,
@@ -1637,26 +1655,34 @@ def speichere_ist_schema(pferd_id: int,
                          heu_mahlzeiten: int = 2,
                          heu_verlust_pct: float = 0.0,
                          saison: str = 'Ganzjahr',
-                         heu_preis_kg: float = 0.0) -> int:
+                         heu_preis_kg: float = 0.0,
+                         kommentar: str = "") -> int:
     """
-    Speichert das Ist-Schema für ein Pferd und eine Saison (Ganzjahr/Sommer/Winter).
+    Speichert das Ist-Schema für ein Pferd und eine Saison.
+    Altes Ist-Schema wird auf status='Archiv' gesetzt (nicht gelöscht).
     positionen: list of (futtermittel_id: int, menge_kg: float)
     Returns: neue ration_id
     """
     with get_connection() as conn:
-        # Altes Ist-Schema dieser Saison entfernen
+        # Altes Ist dieser Saison archivieren (nicht löschen!)
         conn.execute(
-            "DELETE FROM rationen WHERE pferd_id=? AND bezeichnung='Ist-Schema' AND saison=?",
-            (pferd_id, saison))
+            "UPDATE rationen SET status='Archiv', geaendert_am=datetime('now') "
+            "WHERE pferd_id=? AND status='Ist' AND saison=?",
+            (pferd_id, saison)
+        )
         # Neues Schema anlegen
         cursor = conn.execute(
             """
-            INSERT INTO rationen (pferd_id, bezeichnung, heu_qualitaet_id, heu_menge_kg,
+            INSERT INTO rationen (pferd_id, bezeichnung, status, kommentar,
+                                  heu_qualitaet_id, heu_menge_kg,
                                   heu_mahlzeiten, heu_verlust_pct, saison, heu_preis_kg,
                                   erstellt_am, geaendert_am)
-            VALUES (?, 'Ist-Schema', ?, ?, ?, ?, ?, ?, datetime('now'), datetime('now'))
+            VALUES (?, 'Ist-Schema', 'Ist', ?,
+                    ?, ?, ?, ?, ?, ?,
+                    datetime('now'), datetime('now'))
             """,
-            (pferd_id, heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten, heu_verlust_pct,
+            (pferd_id, kommentar or "",
+             heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten, heu_verlust_pct,
              saison, heu_preis_kg))
         ration_id = cursor.lastrowid
         for sort_i, (fm_id, menge) in enumerate(positionen):
@@ -1679,6 +1705,7 @@ def lade_ist_schema(pferd_id: int, saison: str = 'Ganzjahr') -> dict | None:
             """
             SELECT r.* FROM rationen r
             WHERE r.pferd_id=? AND r.bezeichnung='Ist-Schema' AND r.aktiv=1
+              AND r.status='Ist'
               AND (r.saison=? OR r.saison IS NULL)
             ORDER BY r.geaendert_am DESC LIMIT 1
             """,
@@ -1689,6 +1716,7 @@ def lade_ist_schema(pferd_id: int, saison: str = 'Ganzjahr') -> dict | None:
                 """
                 SELECT r.* FROM rationen r
                 WHERE r.pferd_id=? AND r.bezeichnung='Ist-Schema' AND r.aktiv=1
+                  AND r.status='Ist'
                   AND (r.saison='Ganzjahr' OR r.saison IS NULL)
                 ORDER BY r.geaendert_am DESC LIMIT 1
                 """,
@@ -1754,6 +1782,153 @@ def lade_rations_verlauf(pferd_id: int) -> list:
             "ORDER BY datum DESC LIMIT 50",
             (pferd_id,)).fetchall()
     return [dict(r) for r in rows]
+
+
+# ======================================================================
+# RATIONS-WORKFLOW: Plan / Ist / Archiv
+# ======================================================================
+
+def speichere_plan(pferd_id: int,
+                   heu_qualitaet_id,
+                   heu_menge_kg: float,
+                   positionen: list,
+                   saison: str = 'Ganzjahr',
+                   heu_mahlzeiten: int = 2,
+                   heu_verlust_pct: float = 0.0,
+                   heu_preis_kg: float = 0.0,
+                   kommentar: str = "",
+                   vorgaenger_id: int | None = None) -> int:
+    """
+    Legt eine neue Plan-Ration an (status='Plan').
+    vorgaenger_id: ID des aktuellen Ist-Schemas; wird automatisch ermittelt wenn None.
+    Gibt die neue ration_id zurück.
+    """
+    with get_connection() as conn:
+        if vorgaenger_id is None:
+            row = conn.execute(
+                "SELECT id FROM rationen WHERE pferd_id=? AND status='Ist' "
+                "AND saison=? ORDER BY geaendert_am DESC LIMIT 1",
+                (pferd_id, saison)
+            ).fetchone()
+            if row:
+                vorgaenger_id = row["id"]
+
+        cursor = conn.execute(
+            """INSERT INTO rationen
+               (pferd_id, bezeichnung, status, vorgaenger_id, kommentar,
+                heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten,
+                heu_verlust_pct, saison, heu_preis_kg,
+                erstellt_am, geaendert_am)
+               VALUES (?, 'Plan', 'Plan', ?, ?,
+                       ?, ?, ?, ?, ?, ?,
+                       datetime('now'), datetime('now'))""",
+            (pferd_id, vorgaenger_id, kommentar or "",
+             heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten,
+             heu_verlust_pct, saison, heu_preis_kg)
+        )
+        plan_id = cursor.lastrowid
+        for sort_i, (fm_id, menge) in enumerate(positionen):
+            conn.execute(
+                "INSERT INTO rations_positionen "
+                "(ration_id, futtermittel_id, menge_kg, sort_order) VALUES (?,?,?,?)",
+                (plan_id, fm_id, menge, sort_i)
+            )
+        return plan_id
+
+
+def plan_zu_ist(plan_id: int, kommentar: str = "") -> int:
+    """
+    Befördert eine Plan-Ration zum neuen Ist:
+    1. Altes Ist dieser Saison/Pferd → 'Archiv'
+    2. Plan → 'Ist', bezeichnung → 'Ist-Schema'
+    Gibt die plan_id zurück (jetzt als Ist).
+    """
+    with get_connection() as conn:
+        plan = conn.execute(
+            "SELECT * FROM rationen WHERE id=? AND status='Plan'",
+            (plan_id,)
+        ).fetchone()
+        if not plan:
+            raise ValueError(f"Ration {plan_id} ist kein Plan oder existiert nicht.")
+        plan = dict(plan)
+        pferd_id = plan["pferd_id"]
+        saison   = plan["saison"]
+
+        # Alten Ist archivieren
+        conn.execute(
+            "UPDATE rationen SET status='Archiv', geaendert_am=datetime('now') "
+            "WHERE pferd_id=? AND status='Ist' AND saison=?",
+            (pferd_id, saison)
+        )
+        # Plan wird Ist
+        endkommentar = kommentar or "Plan umgesetzt"
+        conn.execute(
+            "UPDATE rationen SET status='Ist', bezeichnung='Ist-Schema', "
+            "kommentar=?, geaendert_am=datetime('now') WHERE id=?",
+            (endkommentar, plan_id)
+        )
+        return plan_id
+
+
+def lade_rations_timeline(pferd_id: int,
+                          saison: str = 'Ganzjahr') -> list:
+    """
+    Gibt alle Rationen eines Pferdes für eine Saison zurück, neueste zuerst.
+    Status: Ist / Plan / Archiv.
+    """
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT r.id, r.status, r.bezeichnung, r.kommentar,
+                      r.erstellt_am, r.geaendert_am, r.vorgaenger_id,
+                      r.heu_menge_kg, r.saison
+               FROM rationen r
+               WHERE r.pferd_id=? AND r.saison=? AND r.aktiv=1
+               ORDER BY r.geaendert_am DESC""",
+            (pferd_id, saison)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def lade_ration_positionen(ration_id: int) -> list:
+    """Gibt alle Futtermittel-Positionen einer Ration zurück."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT rp.menge_kg, f.*
+               FROM rations_positionen rp
+               JOIN futtermittel f ON rp.futtermittel_id = f.id
+               WHERE rp.ration_id = ? ORDER BY rp.sort_order""",
+            (ration_id,)
+        ).fetchall()
+    return [{**dict(r), "_menge_kg": r["menge_kg"]} for r in rows]
+
+
+def lade_ist_schema_by_id(ration_id: int) -> dict | None:
+    """Lädt ein Schema anhand seiner ID — unabhängig vom Status (Ist/Plan/Archiv)."""
+    with get_connection() as conn:
+        ration = conn.execute(
+            "SELECT * FROM rationen WHERE id=?", (ration_id,)
+        ).fetchone()
+        if not ration:
+            return None
+        ration_dict = dict(ration)
+        positionen = conn.execute(
+            """SELECT rp.menge_kg, f.*
+               FROM rations_positionen rp
+               JOIN futtermittel f ON rp.futtermittel_id = f.id
+               WHERE rp.ration_id=? ORDER BY rp.sort_order""",
+            (ration_id,)
+        ).fetchall()
+        heu = None
+        if ration_dict.get("heu_qualitaet_id"):
+            heu = conn.execute(
+                "SELECT * FROM heu_qualitaet WHERE id=?",
+                (ration_dict["heu_qualitaet_id"],)
+            ).fetchone()
+    return {
+        "ration":     ration_dict,
+        "positionen": [{**dict(r), "_menge_kg": r["menge_kg"]} for r in positionen],
+        "heu":        dict(heu) if heu else None,
+    }
 
 
 def speichere_futtermittel(daten: dict) -> int:

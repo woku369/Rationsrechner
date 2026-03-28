@@ -352,11 +352,25 @@ class RationsView(QWidget):
         speichern_btn.clicked.connect(self._schema_speichern)
         schema_lo.addWidget(speichern_btn)
 
+        plan_btn = QPushButton("📋 Als Plan speichern")
+        plan_btn.setToolTip(
+            "Speichert die aktuelle Ration als Empfehlung (Plan).\n"
+            "Der Plan wird NICHT sofort als Ist übernommen.\n"
+            "Erst wenn der Besitzer die Änderung umsetzt: Timeline → 'Als Ist übernehmen'.")
+        plan_btn.clicked.connect(self._plan_speichern)
+        schema_lo.addWidget(plan_btn)
+
         verlauf_btn = QPushButton("📈 Verlauf")
         verlauf_btn.setFixedWidth(90)
         verlauf_btn.setToolTip("Gespeicherte Rationsverläufe anzeigen")
         verlauf_btn.clicked.connect(self._oeffne_verlauf)
         schema_lo.addWidget(verlauf_btn)
+
+        timeline_btn = QPushButton("📅 Timeline")
+        timeline_btn.setFixedWidth(90)
+        timeline_btn.setToolTip("Alle Rationen dieses Pferdes: Ist, Plan, Archiv")
+        timeline_btn.clicked.connect(self._oeffne_timeline)
+        schema_lo.addWidget(timeline_btn)
         layout.addLayout(schema_lo)
 
         # Summen
@@ -504,6 +518,12 @@ class RationsView(QWidget):
         if not self._aktuelles_pferd:
             QMessageBox.information(self, "Hinweis", "Bitte zuerst ein Pferd auswählen.")
             return
+        from PyQt6.QtWidgets import QInputDialog
+        kommentar, ok = QInputDialog.getText(
+            self, "Ist-Schema speichern",
+            "Begründung / Anmerkung (optional):\n"
+            "(z.B. 'Ersterfassung', 'neuer Heu-Lieferant', 'nach Blutbild 03/2026')")
+        kommentar = kommentar if ok else ""
         heu_q    = self.heu_combo.currentData()
         heu_id   = heu_q["id"] if heu_q else None
         heu_menge = self.heu_menge.value()
@@ -513,7 +533,8 @@ class RationsView(QWidget):
             heu_mahlzeiten=self.heu_mahlzeiten_spin.value(),
             heu_verlust_pct=self.heu_verlust_spin.value(),
             saison=self._aktueller_saison,
-            heu_preis_kg=self.heu_preis_spin.value())
+            heu_preis_kg=self.heu_preis_spin.value(),
+            kommentar=kommentar)
 
         # Verlaufs-Snapshot anlegen
         if hasattr(self, "_letzter_bedarf") and hasattr(self, "_letztes_ist"):
@@ -562,6 +583,87 @@ class RationsView(QWidget):
         from views.verlauf_view import VerlaufDialog
         dlg = VerlaufDialog(verlauf, parent=self)
         dlg.exec()
+
+    def _plan_speichern(self):
+        if not self._aktuelles_pferd:
+            QMessageBox.information(self, "Hinweis", "Bitte zuerst ein Pferd auswählen.")
+            return
+        from PyQt6.QtWidgets import QInputDialog
+        kommentar, ok = QInputDialog.getText(
+            self, "Plan speichern",
+            "Begründung / Anmerkung (optional):\n"
+            "(z.B. 'Se-Defizit ergänzt', 'Energie reduziert', 'Heu-Lieferant gewechselt')")
+        if not ok:
+            return
+        heu_q  = self.heu_combo.currentData()
+        heu_id = heu_q["id"] if heu_q else None
+        positionen = [(fm["id"], menge) for fm, menge in self._rations_positionen]
+        plan_id = database.speichere_plan(
+            pferd_id         = self._aktuelles_pferd["id"],
+            heu_qualitaet_id = heu_id,
+            heu_menge_kg     = self.heu_menge.value(),
+            positionen       = positionen,
+            saison           = self._aktueller_saison,
+            heu_mahlzeiten   = self.heu_mahlzeiten_spin.value(),
+            heu_verlust_pct  = self.heu_verlust_spin.value(),
+            heu_preis_kg     = self.heu_preis_spin.value(),
+            kommentar        = kommentar or "",
+        )
+        QMessageBox.information(
+            self, "Plan gespeichert",
+            f"Plan-Ration gespeichert (ID {plan_id}).\n\n"
+            "Wenn der Besitzer die Änderungen umsetzt:\n"
+            "Timeline öffnen → Plan auswählen → 'Als Ist übernehmen'.")
+
+    def _oeffne_timeline(self):
+        if not self._aktuelles_pferd:
+            return
+        from views.timeline_view import TimelineDialog
+        dlg = TimelineDialog(
+            pferd  = self._aktuelles_pferd,
+            saison = self._aktueller_saison,
+            parent = self,
+        )
+        dlg.exec()
+        if hasattr(dlg, 'gewaehlte_ration_id') and dlg.gewaehlte_ration_id:
+            self._lade_ration_aus_id(dlg.gewaehlte_ration_id)
+
+    def _lade_ration_aus_id(self, ration_id: int):
+        """Lädt eine beliebige Ration (Ist/Plan/Archiv) in den Rationsrechner."""
+        schema = database.lade_ist_schema_by_id(ration_id)
+        if not schema:
+            return
+        ration = schema["ration"]
+
+        self.heu_menge.blockSignals(True)
+        self.heu_menge.setValue(ration.get("heu_menge_kg") or 0.0)
+        self.heu_menge.blockSignals(False)
+
+        self.heu_mahlzeiten_spin.blockSignals(True)
+        self.heu_mahlzeiten_spin.setValue(ration.get("heu_mahlzeiten") or 2)
+        self.heu_mahlzeiten_spin.blockSignals(False)
+        self.heu_verlust_spin.blockSignals(True)
+        self.heu_verlust_spin.setValue(ration.get("heu_verlust_pct") or 0.0)
+        self.heu_verlust_spin.blockSignals(False)
+        self.heu_preis_spin.blockSignals(True)
+        self.heu_preis_spin.setValue(ration.get("heu_preis_kg") or 0.0)
+        self.heu_preis_spin.blockSignals(False)
+        self._aktualisiere_heu_hinweis()
+
+        if schema["heu"]:
+            idx = self.heu_combo.findText(schema["heu"]["bezeichnung"])
+            if idx >= 0:
+                self.heu_combo.blockSignals(True)
+                self.heu_combo.setCurrentIndex(idx)
+                self.heu_combo.blockSignals(False)
+
+        self._rations_positionen.clear()
+        for pos in schema["positionen"]:
+            fm = {k: v for k, v in pos.items() if k != "_menge_kg"}
+            self._rations_positionen.append((fm, pos["_menge_kg"]))
+
+        self._aktualisiere_rations_tabelle()
+        self._berechne()
 
     def _lade_schema_fuer_pferd(self, pferd_id: int):
         """Lädt das gespeicherte Ist-Schema für die aktuelle Saison und befüllt Heu + Positionen."""
