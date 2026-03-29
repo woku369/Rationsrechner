@@ -42,63 +42,69 @@ STATUS_STIL = {
 # Reihenfolge: spezifischere Namen zuerst (werden bei Suche priorisiert)
 _STOCKMASS_REFERENZ = [
     # name_teil (lowercase), (ki_min, ki_max)
-    # ── Kaltblut ──
-    ("süddeutsches kaltblut", (225, 295)),
-    ("schwarzwälder",         (225, 285)),
-    ("clydesdale",            (220, 295)),
-    ("percheron",             (230, 300)),
-    ("schleswig",             (215, 285)),
-    ("belgier",               (240, 310)),
-    ("noriker",               (225, 295)),
-    ("shire",                 (220, 290)),
-    ("kaltblut",              (230, 310)),
+    # KI = Gewicht(kg) / Stockmaß(m)²
+    # Richtwerte: normal-gesundes Tier (ca. 10.–90. Perzentile je Rasse).
+    #
+    # ── Kaltblut leicht ──
+    ("schwarzwälder",         (205, 285)),   # 450–680 kg / 152–160 cm
+    ("süddeutsches kaltblut", (238, 315)),   # 600–850 kg / 155–165 cm
+    # ── Kaltblut schwer ──
+    ("shire",                 (265, 368)),   # 800–1200 kg / 168–193 cm
+    ("clydesdale",            (255, 355)),   # 700–1000 kg / 163–180 cm
+    ("percheron",             (268, 368)),   # 700–1050 kg / 155–173 cm
+    ("belgier",               (278, 382)),   # 800–1100 kg / 163–173 cm
+    ("schleswig",             (258, 348)),   # 650–900 kg  / 155–165 cm
+    ("noriker",               (248, 328)),   # 600–850 kg  / 155–165 cm
+    ("kaltblut",              (242, 348)),   # catch-all Kaltblut
     # ── Haflinger / Tinker ──
-    ("haflinger",             (200, 265)),
-    ("gypsy cob",             (210, 278)),
-    ("irish cob",             (210, 278)),
-    ("tinker",                (210, 280)),
+    ("haflinger",             (162, 228)),   # 350–550 kg / 140–155 cm
+    ("gypsy cob",             (188, 258)),   # 450–630 kg / 142–158 cm
+    ("irish cob",             (188, 255)),
+    ("tinker",                (185, 258)),
     # ── Pony / Kleinpferd ──
-    ("shetland",              (225, 315)),
-    ("deutsches reitpony",    (185, 245)),
-    ("new forest",            (183, 237)),
-    ("connemara",             (185, 240)),
-    ("fjordpferd",            (195, 255)),
-    ("isländer",              (200, 265)),
-    ("exmoor",                (210, 278)),
-    ("dülmener",              (175, 222)),
-    ("lewitzer",              (185, 240)),
-    ("paso fino",             (188, 248)),
-    ("welsh",                 (175, 232)),
-    ("pony",                  (195, 265)),
+    # Hinweis: KI ist bei kleinen Rassen naturgemäß niedriger,
+    # da Stockmaß² im Nenner klein ist.
+    ("shetland",               (88, 158)),   # 80–175 kg  / 87–107 cm
+    ("deutsches reitpony",    (118, 162)),   # 220–340 kg / 138–148 cm
+    ("new forest",             (98, 148)),   # 180–270 kg / 120–148 cm
+    ("connemara",             (115, 162)),   # 200–360 kg / 130–148 cm
+    ("fjordpferd",            (162, 228)),   # 350–490 kg / 138–150 cm
+    ("isländer",              (152, 208)),   # 280–390 kg / 132–145 cm
+    ("exmoor",                (122, 168)),   # 165–300 kg / 115–130 cm
+    ("dülmener",              (102, 152)),   # 140–260 kg / 118–130 cm
+    ("lewitzer",              (112, 158)),   # 195–340 kg / 130–148 cm
+    ("paso fino",             (128, 178)),   # 240–420 kg / 132–155 cm
+    ("welsh",                  (92, 162)),   # 100–380 kg / 100–148 cm (alle Sections)
+    ("pony",                  (108, 175)),   # catch-all Kleinpferd
     # ── Quarter Horse / Paint / Morgan ──
-    ("quarter horse",         (215, 285)),
-    ("paint horse",           (210, 280)),
-    ("rocky mountain",        (188, 248)),
-    ("appaloosa",             (195, 262)),
-    ("morgan",                (200, 265)),
+    ("quarter horse",         (192, 242)),   # 430–590 kg / 148–163 cm
+    ("paint horse",           (188, 242)),
+    ("rocky mountain",        (188, 235)),
+    ("appaloosa",             (188, 238)),
+    ("morgan",                (168, 218)),   # 360–480 kg / 142–152 cm
     # ── Vollblut / Araber ──
-    ("thoroughbred",          (155, 215)),
-    ("vollblut",              (155, 215)),
-    ("shagya",                (163, 222)),
-    ("anglo-araber",          (165, 225)),
-    ("araber",                (160, 222)),
+    ("thoroughbred",          (155, 212)),   # 430–590 kg / 158–168 cm
+    ("vollblut",              (155, 212)),
+    ("shagya",                (178, 222)),
+    ("anglo-araber",          (162, 220)),
+    ("araber",                (152, 208)),   # 350–500 kg / 147–160 cm
     # ── Friese / Barock ──
-    ("lusitano",              (185, 250)),
-    ("andalusier",            (185, 250)),
-    ("freiberger",            (200, 265)),
-    ("friese",                (190, 252)),
+    ("lusitano",              (188, 242)),
+    ("andalusier",            (185, 242)),
+    ("freiberger",            (198, 268)),
+    ("friese",                (205, 268)),
     # ── Warmblut ──
-    ("österreichisches",      (175, 238)),
-    ("selle français",        (170, 230)),
-    ("schwedisches warmblut", (170, 230)),
-    ("bayerisches warmblut",  (175, 235)),
-    ("trakehner",             (170, 225)),
-    ("oldenburger",           (180, 248)),
-    ("holsteiner",            (180, 242)),
-    ("hannoveraner",          (175, 238)),
-    ("westfale",              (175, 238)),
-    ("kwpn",                  (175, 238)),
-    ("warmblut",              (170, 238)),   # catch-all Warmblut zuletzt
+    ("österreichisches",      (182, 238)),
+    ("selle français",        (185, 232)),
+    ("schwedisches warmblut", (185, 232)),
+    ("bayerisches warmblut",  (185, 245)),
+    ("trakehner",             (178, 242)),
+    ("oldenburger",           (208, 268)),
+    ("holsteiner",            (205, 252)),
+    ("hannoveraner",          (185, 248)),
+    ("westfale",              (185, 248)),
+    ("kwpn",                  (185, 248)),
+    ("warmblut",              (178, 252)),   # catch-all Warmblut zuletzt
 ]
 
 
