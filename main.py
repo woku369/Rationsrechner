@@ -3,6 +3,9 @@ Gurktaler Pferdefutter-Rationsrechner
 Hauptanwendung - PyQt6
 """
 
+APP_VERSION = "0.7.1"
+APP_NAME    = "Gurktaler Pferdefutter-Rationsrechner"
+
 import sys
 import os
 import logging
@@ -221,7 +224,7 @@ class NavButton(QPushButton):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Gurktaler Pferdefutter-Rationsrechner")
+        self.setWindowTitle(f"{APP_NAME}  v{APP_VERSION}")
         self.setMinimumSize(1200, 750)
         self.resize(1400, 850)
 
@@ -323,7 +326,7 @@ class MainWindow(QMainWindow):
         layout.addWidget(erh_btn)
 
         # Versions-Info
-        version_label = QLabel("v0.6 | GfE-Standard")
+        version_label = QLabel(f"v{APP_VERSION} | GfE-Standard")
         version_label.setStyleSheet("color: #5A7499; font-size: 10px; padding: 10px 20px;")
         layout.addWidget(version_label)
 
