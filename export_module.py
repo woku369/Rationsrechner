@@ -867,6 +867,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     s_klein = S("Normal", fontSize=8,  textColor=colors.grey, leading=11)
     s_hint  = S("Normal", fontSize=8.5, textColor=DUNKELBLAU, leading=12)
     s_tabk  = S("Normal", fontSize=8.5, fontName="Helvetica-Bold", leading=11)
+    s_beob  = S("Normal", fontSize=9,   leading=12)
     s_foot  = S("Normal", fontSize=7.5, textColor=colors.grey)
 
     doc = SimpleDocTemplate(
@@ -883,7 +884,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     def sektion(text, nummer=""):
         lab = f"  {nummer}  {text}" if nummer else f"  {text}"
         t = Table([[Paragraph(lab, s_sekt)]],
-                  colWidths=[PAGE_W], rowHeights=[9*mm])
+                  colWidths=[PAGE_W], rowHeights=[8*mm])
         t.setStyle(TableStyle([
             ("BACKGROUND",    (0, 0), (-1, -1), DUNKELBLAU),
             ("VALIGN",        (0, 0), (-1, -1), "MIDDLE"),
@@ -897,8 +898,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                           color=farbe, spaceAfter=1*mm, spaceBefore=0)
 
     def cb(label):
-        """Checkbox-Zeichen + Label als Inline-Markup."""
-        return f'<font size="11">\u25a1</font> {label}'
+        return '[ ] ' + label
 
     def cbz(*optionen, pre=""):
         """Paragraph-Zeile mit Checkboxen."""
@@ -910,7 +910,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         hdr  = [Paragraph(sp, s_tabk) for sp in spalten]
         data = [hdr] + [[""] * len(spalten) for _ in range(zeilen)]
         t = Table(data, colWidths=col_breiten,
-                  rowHeights=[7*mm] + [zeilenhoehe] * zeilen)
+                  rowHeights=[6*mm] + [zeilenhoehe] * zeilen)
         t.setStyle(TableStyle([
             ("BACKGROUND",    (0, 0), (-1,  0), HELLBLAU),
             ("FONTNAME",      (0, 0), (-1,  0), "Helvetica-Bold"),
@@ -1159,7 +1159,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         ("VALIGN",     (0,0),(-1,-1), "MIDDLE"),
         ("LEFTPADDING",(0,0),(0, -1), 6),
     ]))
-    story.append(k2); story.append(Spacer(1, 2*mm))
+    story.append(k2); story.append(Spacer(1, 1.5*mm))
 
     # â•â• 5  GRUNDFUTTER â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     story.append(sektion("Grundfutter / Heu / Raufutter", "5"))
@@ -1176,9 +1176,9 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                  "kg/Tag\n(FM)",
                  "Verlust\n%",
                  "Anmerkung"],
-        zeilen=5,
+        zeilen=4,
         col_breiten=[5.8*cm, 5.0*cm, 2.2*cm, 2.0*cm, 2.6*cm],
-        zeilenhoehe=11*mm,
+        zeilenhoehe=9*mm,
     ))
     story.append(Spacer(1, 2*mm))
 
@@ -1200,7 +1200,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         ("VALIGN",        (0,0),(-1,-1),"BOTTOM"),
         ("BOTTOMPADDING", (0,0),(-1,-1),2),
     ]))
-    story.append(heu_x); story.append(Spacer(1, 3*mm))
+    story.append(heu_x); story.append(Spacer(1, 2*mm))
 
     # â•â• 6  KRAFTFUTTER â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     story.append(sektion("Kraftfutter, Erg\u00e4nzungsfutter & Mineralien", "6"))
@@ -1217,11 +1217,11 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                  "Menge\ng oder kg/Tag",
                  "Verabreichung\n(morg. / abend. / ges.)",
                  "Anmerkung"],
-        zeilen=9,
+        zeilen=6,
         col_breiten=[5.5*cm, 3.2*cm, 2.8*cm, 3.5*cm, 2.6*cm],
-        zeilenhoehe=10.5*mm,
+        zeilenhoehe=8*mm,
     ))
-    story.append(Spacer(1, 3*mm))
+    story.append(Spacer(1, 2*mm))
 
     # â•â• 7  BEOBACHTUNGEN â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•â•
     story.append(sektion("Beobachtungen & Allgemeinzustand", "7"))
@@ -1242,18 +1242,18 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
           "zu d\u00fcnn (\u2264\u00a03)", "zu fett (\u2265\u00a07)"]),
         ("Allgemeinzustand:",
          ["sehr gut", "gut", "mittel",
-          "schlecht \u2013 Tierarzt: \u25a1 informiert  \u25a1 noch nicht"]),
+          "schlecht \u2013 Tierarzt: [ ] informiert  [ ] noch nicht"]),
     ]
     beob_rows = [
-        [Paragraph(f"<b>{lab}</b>", s_label),
-         Paragraph("    ".join(cb(o) for o in opts), s_label)]
+        [Paragraph(f"<b>{lab}</b>", s_beob),
+         Paragraph("    ".join(cb(o) for o in opts), s_beob)]
         for lab, opts in beob_daten
     ]
     beob = Table(beob_rows, colWidths=[3.8*cm, 13.8*cm])
     beob.setStyle(TableStyle([
-        ("VALIGN",        (0,0),(-1,-1),"MIDDLE"),
-        ("TOPPADDING",    (0,0),(-1,-1),3),
-        ("BOTTOMPADDING", (0,0),(-1,-1),3),
+        ("VALIGN",        (0,0),(-1,-1),"TOP"),
+        ("TOPPADDING",    (0,0),(-1,-1),2),
+        ("BOTTOMPADDING", (0,0),(-1,-1),2),
         ("ROWBACKGROUNDS",(0,0),(-1,-1),[WEISS, HELLGRAU]),
         ("BOX",           (0,0),(-1,-1),0.4,RAHMEN),
         ("LINEBELOW",     (0,0),(-1,-1),0.4,RAHMEN),
@@ -1265,8 +1265,8 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     story.append(sektion("Notizen & besondere Beobachtungen", "8"))
     story.append(Spacer(1, 1.5*mm))
 
-    nz = Table([[""] for _ in range(7)],
-               colWidths=[PAGE_W], rowHeights=[9*mm] * 7)
+    nz = Table([[""] for _ in range(4)],
+               colWidths=[PAGE_W], rowHeights=[7*mm] * 4)
     nz.setStyle(TableStyle([
         ("LINEBELOW",     (0,0),(-1,-1),0.6,RAHMEN),
         ("BOTTOMPADDING", (0,0),(-1,-1),0),
