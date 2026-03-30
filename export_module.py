@@ -895,8 +895,8 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                           color=f, spaceAfter=1 * mm, spaceBefore=0)
 
     def cb(label):
-        """Checkbox als Inline-Text."""
-        return f'\u25a1 {label}'
+        """Checkbox als Inline-Text (Outline-Quadrat)."""
+        return f'<font name="ZapfDingbats" size="10">\u274f</font> {label}'
 
     def cbz(*opts, pre=""):
         """Zeile mit Checkboxen, optionalem Fett-Label."""
@@ -937,22 +937,15 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     # SEITE 1
     # ====================================================================
 
-    # -- Logo-Balken: 4.5 + 8.6 + 4.5 = 17.6 ----------------------------
+    # -- Logo-Balken (nur Titel) -----------------------------------------
     logo = Table([[
-        Paragraph("Gurktaler Pferdefutter",
-                  S("Normal", fontSize=11, textColor=AK,
-                    fontName="Helvetica-Bold")),
         Paragraph("Pferde-F\u00fctterungs-Erhebungsblatt",
                   S("Normal", fontSize=16, textColor=W,
                     fontName="Helvetica-Bold", alignment=TA_CENTER)),
-        Paragraph(f"Formular {datum}",
-                  S("Normal", fontSize=9, textColor=AK, alignment=TA_RIGHT)),
-    ]], colWidths=[4.5 * cm, 8.6 * cm, 4.5 * cm], rowHeights=[12 * mm])
+    ]], colWidths=[PW], rowHeights=[12 * mm])
     logo.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), DB),
         ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
-        ("LEFTPADDING",(0, 0), (0,  -1), 6),
-        ("RIGHTPADDING",(-1, 0), (-1, -1), 6),
     ]))
     s.append(logo)
     s.append(VS(2))
@@ -962,7 +955,7 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         Paragraph("Datum der Erhebung:", SL), "",
         "",
         Paragraph("Erhoben von:", SL), "",
-        Paragraph("Seite 1 / 2", SK),
+        "",
     ]], colWidths=[3.8*cm, 4.8*cm, 0.3*cm, 2.4*cm, 5.5*cm, 0.8*cm],
        rowHeights=[10*mm])
     meta.setStyle(TableStyle([
@@ -1007,38 +1000,23 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     s.append(r2)
     s.append(VS(2))
 
-    # Zeile: Gewicht | Alter -- 3.2 + 4.0 + 0.8 + 2.0 + 4.0 + 3.6 = 17.6
+    # Zeile: KGW | Alter | Geburtsjahr -- 3.0+3.0+0.8+1.2+2.5+0.8+2.4+3.9 = 17.6
     r3a = Table([[
-        Paragraph("K\u00f6rpergewicht:", SL), "",
-        Paragraph("kg", SK),
-        Paragraph("Alter:", SL), "",
-        Paragraph("Jahre", SK),
-    ]], colWidths=[3.2*cm, 4.0*cm, 0.8*cm, 2.0*cm, 4.0*cm, 3.6*cm],
+        Paragraph("K\u00f6rpergewicht (kg):", SL), "",
+        "",
+        Paragraph("Alter (Jahre):", SL), "",
+        "",
+        Paragraph("Geburtsjahr:", SL), "",
+    ]], colWidths=[3.0*cm, 3.0*cm, 0.8*cm, 2.4*cm, 2.5*cm, 0.8*cm, 2.4*cm, 2.7*cm],
        rowHeights=[10*mm])
     r3a.setStyle(TableStyle([
         ("LINEBELOW", (1, 0), (1, 0), 0.6, RH),
         ("LINEBELOW", (4, 0), (4, 0), 0.6, RH),
+        ("LINEBELOW", (7, 0), (7, 0), 0.6, RH),
         ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
     ]))
     s.append(r3a)
-    s.append(VS(2))
-
-    # Zeile: BCS | Stockmass -- 2.8 + 2.2 + 0.6 + 2.8 + 2.2 + 7.0 = 17.6
-    r3b = Table([[
-        Paragraph("BCS (1\u20139):", SL), "",
-        "",
-        Paragraph("Stockma\u00df:", SL), "",
-        Paragraph("cm  (optional, f\u00fcr K\u00f6rperindex-Bewertung)", SK),
-    ]], colWidths=[2.8*cm, 2.2*cm, 0.6*cm, 2.8*cm, 2.2*cm, 7.0*cm],
-       rowHeights=[10*mm])
-    r3b.setStyle(TableStyle([
-        ("LINEBELOW", (1, 0), (1, 0), 0.6, RH),
-        ("LINEBELOW", (4, 0), (4, 0), 0.6, RH),
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-    ]))
-    s.append(r3b)
     s.append(VS(2.5))
 
     s.append(cbz("Stute", "Hengst", "Wallach", pre="Geschlecht:"))
@@ -1107,23 +1085,8 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                   "Bach / Teich / Naturquelle", pre="Wasser:"))
     s.append(VS(2.5))
 
-    # Bewegung/Arbeit taeg. -- 4.2 + 7.0 + 0.3 + 4.0 + 1.5 + 0.6 = 17.6
-    bew = Table([[
-        Paragraph("<b>Bewegung / Arbeit:</b>", SL),
-        Paragraph("  ".join([cb("keine"), cb("< 30 min"),
-                              cb("30\u201360 min"), cb("1\u20132 h"), cb("> 2 h")]), SL),
-        "",
-        Paragraph("<b>Unterstelldauer t\u00e4gl.:</b>", SL),
-        "",
-        Paragraph("h", SK),
-    ]], colWidths=[4.2*cm, 7.0*cm, 0.3*cm, 4.0*cm, 1.5*cm, 0.6*cm],
-       rowHeights=[10*mm])
-    bew.setStyle(TableStyle([
-        ("LINEBELOW", (4, 0), (4, 0), 0.6, RH),
-        ("VALIGN", (0, 0), (-1, -1), "BOTTOM"),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
-    ]))
-    s.append(bew)
+    s.append(cbz("keine", "< 30 min", "30\u201360 min",
+                  "1\u20132 h", "> 2 h", pre="Bewegung / Arbeit:"))
     s.append(VS(3))
 
     # -- ABSCHNITT 4: WEIDE & GRUENFUTTER --------------------------------
@@ -1136,18 +1099,18 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
                   "Weide (\u00fcppiger Bewuchs)", pre="Weidetyp:"))
     s.append(VS(2))
 
-    # Weidestunden + Saison -- 3.5 + 1.8 + 0.7 + 2.5 + 0.4 + 1.5 + 2.5 + 4.7 = 17.6
+    # Weidestunden + Saison -- 3.8+1.5+1.5+0.3+2.6+1.2+2.5+4.2 = 17.6
     wsg = Table([[
-        Paragraph("<b>Weidegang t\u00e4glich:</b>", SL),
+        Paragraph("<b>Weidegang t\u00e4gl.:</b>", SL),
         "",
-        Paragraph("h/Tag", SK),
-        Paragraph("Weidesaison:", SL),
+        Paragraph("h/Tag", SL),
         "",
+        Paragraph("<b>Weidesaison:</b>", SL),
         Paragraph("von:", SL),
         "",
-        Paragraph("bis: ________", SK),
-    ]], colWidths=[3.5*cm, 1.8*cm, 0.7*cm, 2.5*cm, 0.4*cm,
-                   1.5*cm, 2.5*cm, 4.7*cm],
+        Paragraph("bis: ____________", SL),
+    ]], colWidths=[3.8*cm, 1.5*cm, 1.5*cm, 0.3*cm, 2.6*cm,
+                   1.2*cm, 2.5*cm, 4.2*cm],
        rowHeights=[10*mm])
     wsg.setStyle(TableStyle([
         ("LINEBELOW", (1, 0), (1, 0), 0.6, RH),
@@ -1165,15 +1128,12 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     # SEITE 2
     # ====================================================================
 
-    # -- Kopf Seite 2 -- 9.68 + 7.92 = 17.6 -----------------------------
+    # -- Kopf Seite 2 ---------------------------------------------------
     k2 = Table([[
-        Paragraph("Gurktaler Pferdefutter \u2014 Erhebungsblatt  (Seite 2 / 2)",
+        Paragraph("Erhebungsblatt  (Fortsetzung)",
                   S("Normal", fontSize=10, textColor=W,
                     fontName="Helvetica-Bold")),
-        Paragraph(f"Pferd: ________________________________  Datum: {datum}",
-                  S("Normal", fontSize=9, textColor=AK,
-                    alignment=TA_RIGHT)),
-    ]], colWidths=[9.68*cm, 7.92*cm], rowHeights=[9*mm])
+    ]], colWidths=[PW], rowHeights=[9*mm])
     k2.setStyle(TableStyle([
         ("BACKGROUND", (0, 0), (-1, -1), DB),
         ("VALIGN",     (0, 0), (-1, -1), "MIDDLE"),
@@ -1204,19 +1164,18 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
     s.append(VS(1))
 
     # Heu-Vorlage / Mahlzeiten / Einweichen
-    # Spalten: 2.8 + 4.8 + 0.4 + 3.2 + 1.8 + 0.5 + 2.3 + 1.8 = 17.6
+    # Spalten: 1.8+3.6+0.2+2.4+1.2+0.2+2.4+5.8 = 17.6
     heu_x = Table([[
-        Paragraph("<b>Heu-Vorlage:</b>", SL),
-        Paragraph("  ".join([cb("Boden"), cb("Raufe"),
-                              cb("Heuautomat / Netz")]), SL),
+        Paragraph("<b>Vorlage:</b>", SL),
+        Paragraph(f"{cb('Boden')}  {cb('Raufe')}", SL),
         "",
-        Paragraph("<b>Mahlzeiten / Tag:</b>", SL),
+        Paragraph("<b>Mahlz./Tag:</b>", SL),
         "",
         "",
         Paragraph("<b>Einweichen:</b>", SL),
-        Paragraph(f"  {cb('nein')}  {cb('ja (___ min)')}", SL),
-    ]], colWidths=[2.8*cm, 4.8*cm, 0.4*cm, 3.2*cm, 1.8*cm,
-                   0.5*cm, 2.3*cm, 1.8*cm],
+        Paragraph(f"{cb('nein')}  {cb('ja, ___ min')}", SL),
+    ]], colWidths=[1.8*cm, 3.6*cm, 0.2*cm, 2.4*cm, 1.2*cm,
+                   0.2*cm, 2.4*cm, 5.8*cm],
        rowHeights=[10*mm])
     heu_x.setStyle(TableStyle([
         ("LINEBELOW", (4, 0), (4, 0), 0.6, RH),
@@ -1323,6 +1282,523 @@ def export_erhebungsblatt_pdf(ziel_pfad: str):
         SF))
 
     doc.build(s)
+
+
+# ---------------------------------------------------------------------------
+# Erhebungsblatt  –  druckbares Leerformular als DOCX
+# ---------------------------------------------------------------------------
+
+def export_erhebungsblatt_docx(ziel_pfad: str):
+    """
+    Erstellt ein editierbares A4-Leerformular zur Ist-Status-Erhebung im Stall.
+    Inhaltlich identisch mit export_erhebungsblatt_pdf().
+    """
+    try:
+        from docx import Document
+        from docx.shared import Cm, Mm, Pt, RGBColor, Emu
+        from docx.enum.text import WD_ALIGN_PARAGRAPH
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.enum.section import WD_ORIENT
+        from docx.oxml.ns import qn, nsdecls
+        from docx.oxml import parse_xml
+    except ImportError:
+        raise RuntimeError("python-docx ist nicht installiert.")
+
+    doc = Document()
+
+    # -- Seitengeometrie (A4) --------------------------------------------
+    section = doc.sections[0]
+    section.page_width  = Cm(21.0)
+    section.page_height = Cm(29.7)
+    section.left_margin   = Cm(1.7)
+    section.right_margin  = Cm(1.7)
+    section.top_margin    = Cm(1.5)
+    section.bottom_margin = Cm(1.8)
+    PW = Cm(17.6)
+
+    # -- Farben ----------------------------------------------------------
+    DB  = "2E4057"
+    HB  = "D0E8FF"
+    HG  = "F5F5F0"
+    RH  = "9BAAB8"
+    WHI = "FFFFFF"
+
+    # -- Hilfsfunktionen -------------------------------------------------
+
+    def _set_cell_shading(cell, color_hex):
+        shading = parse_xml(
+            f'<w:shd {nsdecls("w")} w:fill="{color_hex}"/>')
+        cell._tc.get_or_add_tcPr().append(shading)
+
+    def _set_cell_border_bottom(cell, color="9BAAB8", sz="4"):
+        tc_pr = cell._tc.get_or_add_tcPr()
+        borders = parse_xml(
+            f'<w:tcBorders {nsdecls("w")}>'
+            f'  <w:bottom w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+            f'</w:tcBorders>')
+        tc_pr.append(borders)
+
+    def _set_cell_borders_all(cell, color="9BAAB8", sz="4"):
+        tc_pr = cell._tc.get_or_add_tcPr()
+        borders = parse_xml(
+            f'<w:tcBorders {nsdecls("w")}>'
+            f'  <w:top w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+            f'  <w:left w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+            f'  <w:bottom w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+            f'  <w:right w:val="single" w:sz="{sz}" w:space="0" w:color="{color}"/>'
+            f'</w:tcBorders>')
+        tc_pr.append(borders)
+
+    def _remove_table_borders(table):
+        tbl = table._tbl
+        tbl_pr = tbl.tblPr if tbl.tblPr is not None else parse_xml(
+            f'<w:tblPr {nsdecls("w")}/>'); tbl.insert(0, tbl_pr)
+        borders = parse_xml(
+            f'<w:tblBorders {nsdecls("w")}>'
+            f'  <w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            f'  <w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            f'  <w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            f'  <w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            f'  <w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            f'  <w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/>'
+            f'</w:tblBorders>')
+        existing = tbl_pr.find(qn('w:tblBorders'))
+        if existing is not None:
+            tbl_pr.remove(existing)
+        tbl_pr.append(borders)
+
+    def _set_row_height(row, h_cm):
+        tr = row._tr
+        tr_pr = tr.get_or_add_trPr()
+        rh = parse_xml(
+            f'<w:trHeight {nsdecls("w")} w:val="{int(h_cm * 567)}" w:hRule="exact"/>')
+        existing = tr_pr.find(qn('w:trHeight'))
+        if existing is not None:
+            tr_pr.remove(existing)
+        tr_pr.append(rh)
+
+    def _cell_text(cell, text, bold=False, size=10.0, color=None, align=None):
+        p = cell.paragraphs[0]
+        p.paragraph_format.space_before = Pt(0)
+        p.paragraph_format.space_after  = Pt(0)
+        if align:
+            p.alignment = align
+        run = p.add_run(text)
+        run.font.size = Pt(size)
+        run.font.name = "Calibri"
+        if bold:
+            run.bold = True
+        if color:
+            run.font.color.rgb = RGBColor.from_string(color)
+
+    def _p(text, bold=False, size=10.0, color=None, space_after=Pt(2),
+           space_before=Pt(0), align=None):
+        """Fügt einen Paragraph zum Dokument hinzu."""
+        p = doc.add_paragraph()
+        p.paragraph_format.space_before = space_before
+        p.paragraph_format.space_after  = space_after
+        if align:
+            p.alignment = align
+        run = p.add_run(text)
+        run.font.size = Pt(size)
+        run.font.name = "Calibri"
+        if bold:
+            run.bold = True
+        if color:
+            run.font.color.rgb = RGBColor.from_string(color)
+        return p
+
+    CB = "\u2610"   # Unicode ballot box (☐)
+
+    def cb(label):
+        return f"{CB} {label}"
+
+    def cbz(*opts, pre=""):
+        parts = ([pre] if pre else []) + [cb(o) for o in opts]
+        return "    ".join(parts)
+
+    def sekt(text, nr=""):
+        """Farbiger Abschnitts-Header als 1-Zellen-Tabelle."""
+        lab = f"  {nr}  {text}" if nr else f"  {text}"
+        tbl = doc.add_table(rows=1, cols=1)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _remove_table_borders(tbl)
+        cell = tbl.cell(0, 0)
+        _set_cell_shading(cell, DB)
+        _cell_text(cell, lab, bold=True, size=10, color=WHI)
+        cell.paragraphs[0].paragraph_format.space_before = Pt(0)
+        cell.paragraphs[0].paragraph_format.space_after  = Pt(0)
+        _set_row_height(tbl.rows[0], 0.9)
+        # Tabellenbreite auf PW setzen
+        tbl_pr = tbl._tbl.tblPr
+        tbl_w = parse_xml(
+            f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+        existing = tbl_pr.find(qn('w:tblW'))
+        if existing is not None:
+            tbl_pr.remove(existing)
+        tbl_pr.append(tbl_w)
+
+    def _label_field_row(pairs, col_widths):
+        """Zeile mit Label + Unterstrich-Feld Paaren."""
+        ncols = len(col_widths)
+        tbl = doc.add_table(rows=1, cols=ncols)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        _remove_table_borders(tbl)
+        tbl_pr = tbl._tbl.tblPr
+        tbl_w = parse_xml(
+            f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+        existing = tbl_pr.find(qn('w:tblW'))
+        if existing is not None:
+            tbl_pr.remove(existing)
+        tbl_pr.append(tbl_w)
+        for i, w in enumerate(col_widths):
+            cell = tbl.cell(0, i)
+            tc_pr = cell._tc.get_or_add_tcPr()
+            cw = parse_xml(
+                f'<w:tcW {nsdecls("w")} w:w="{int(w * 567)}" w:type="dxa"/>')
+            existing_w = tc_pr.find(qn('w:tcW'))
+            if existing_w is not None:
+                tc_pr.remove(existing_w)
+            tc_pr.append(cw)
+        for idx, (text, is_field) in enumerate(pairs):
+            cell = tbl.cell(0, idx)
+            if text:
+                _cell_text(cell, text, bold=False, size=10)
+            if is_field:
+                _set_cell_border_bottom(cell)
+        _set_row_height(tbl.rows[0], 1.0)
+        return tbl
+
+    def data_grid(spalten, zeilen, col_cm, row_h_cm=1.1):
+        """Ausfüllbare Tabelle mit beschrifteten Spaltenköpfen."""
+        nrows = 1 + zeilen
+        ncols = len(spalten)
+        tbl = doc.add_table(rows=nrows, cols=ncols)
+        tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        # Breite
+        tbl_pr = tbl._tbl.tblPr
+        tbl_w = parse_xml(
+            f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+        existing = tbl_pr.find(qn('w:tblW'))
+        if existing is not None:
+            tbl_pr.remove(existing)
+        tbl_pr.append(tbl_w)
+        # Spaltenbreiten
+        for i, w in enumerate(col_cm):
+            for row in tbl.rows:
+                cell = row.cells[i]
+                tc_pr = cell._tc.get_or_add_tcPr()
+                cw = parse_xml(
+                    f'<w:tcW {nsdecls("w")} w:w="{int(w * 567)}" w:type="dxa"/>')
+                existing_w = tc_pr.find(qn('w:tcW'))
+                if existing_w is not None:
+                    tc_pr.remove(existing_w)
+                tc_pr.append(cw)
+        # Header
+        _set_row_height(tbl.rows[0], 0.7)
+        for i, sp in enumerate(spalten):
+            cell = tbl.rows[0].cells[i]
+            _set_cell_shading(cell, HB)
+            _set_cell_borders_all(cell)
+            _cell_text(cell, sp, bold=True, size=8.5)
+        # Datenzeilen
+        for r in range(1, nrows):
+            _set_row_height(tbl.rows[r], row_h_cm)
+            bg = WHI if (r % 2 == 1) else HG
+            for c in range(ncols):
+                cell = tbl.rows[r].cells[c]
+                _set_cell_shading(cell, bg)
+                _set_cell_borders_all(cell)
+
+    # ====================================================================
+    # SEITE 1
+    # ====================================================================
+
+    # -- Logo-Balken (nur Titel) -----------------------------------------
+    sekt_tbl = doc.add_table(rows=1, cols=1)
+    sekt_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _remove_table_borders(sekt_tbl)
+    cell = sekt_tbl.cell(0, 0)
+    _set_cell_shading(cell, DB)
+    _cell_text(cell, "Pferde-Fütterungs-Erhebungsblatt",
+               bold=True, size=16, color=WHI,
+               align=WD_ALIGN_PARAGRAPH.CENTER)
+    _set_row_height(sekt_tbl.rows[0], 1.2)
+    tbl_pr = sekt_tbl._tbl.tblPr
+    tbl_w = parse_xml(
+        f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+    existing = tbl_pr.find(qn('w:tblW'))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    tbl_pr.append(tbl_w)
+
+    # -- Meta-Zeile ------------------------------------------------------
+    _label_field_row([
+        ("Datum der Erhebung:", False),
+        ("", True),               # Feld
+        ("", False),              # Spacer
+        ("Erhoben von:", False),
+        ("", True),               # Feld
+        ("", False),
+    ], [3.8, 4.8, 0.3, 2.4, 5.5, 0.8])
+
+    # Trennlinie
+    _p("", size=2, space_after=Pt(0))
+    p_line = doc.add_paragraph()
+    p_line.paragraph_format.space_before = Pt(0)
+    p_line.paragraph_format.space_after  = Pt(2)
+    # Horizontale Linie via bottom border des Paragraphs
+    p_pr = p_line._p.get_or_add_pPr()
+    p_borders = parse_xml(
+        f'<w:pBdr {nsdecls("w")}>'
+        f'  <w:bottom w:val="single" w:sz="8" w:space="1" w:color="{DB}"/>'
+        f'</w:pBdr>')
+    p_pr.append(p_borders)
+
+    # -- ABSCHNITT 1: PFERD & BETRIEB ------------------------------------
+    sekt("Pferd & Betrieb", "1")
+
+    # Name | Besitzer
+    _label_field_row([
+        ("Name des Pferdes:", False),
+        ("", True),
+        ("Besitzer / Betrieb:", False),
+        ("", True),
+    ], [3.5, 6.4, 3.5, 4.2])
+
+    # Rasse | Stall
+    _label_field_row([
+        ("Rasse / Typ:", False),
+        ("", True),
+        ("Stall / Standort:", False),
+        ("", True),
+    ], [3.0, 6.8, 3.0, 4.8])
+
+    # KGW | Alter | Geburtsjahr
+    _label_field_row([
+        ("Körpergewicht (kg):", False),
+        ("", True),
+        ("", False),
+        ("Alter (Jahre):", False),
+        ("", True),
+        ("", False),
+        ("Geburtsjahr:", False),
+        ("", True),
+    ], [3.0, 3.0, 0.8, 2.4, 2.5, 0.8, 2.4, 2.7])
+
+    _p(cbz("Stute", "Hengst", "Wallach", pre="Geschlecht:"),
+       space_before=Pt(4))
+    _p(cbz("Rente / Haltung", "Freizeitreiten",
+            "Leichte Arbeit (< 1 h/Tag)",
+            "Mittlere Arbeit (1–2 h/Tag)",
+            "Schwere Arbeit (> 2 h/Tag)", pre="Nutzung:"))
+
+    # Trächtigkeit / Laktation
+    _label_field_row([
+        (f"Trächtigkeit:  {cb('nein')}    {cb('ja – Monat:')}", False),
+        ("", True),
+        ("", False),
+        (f"Laktation:  {cb('nein')}    {cb('ja – Monat:')}", False),
+        ("", True),
+    ], [5.0, 2.0, 0.4, 5.6, 4.6])
+
+    # -- ABSCHNITT 2: GESUNDHEIT & DIAGNOSEN -----------------------------
+    sekt("Gesundheit & besondere Diagnosen", "2")
+
+    _p("Bitte alle zutreffenden Erkrankungen ankreuzen:", size=8.5,
+       color="808080", space_before=Pt(2))
+
+    _p(cbz("EMS", "Cushing / PPID", "PSSM1",
+            "MIM / Myopathie", "Hufrehe", "Magenprobleme"))
+    _p(cbz("Arthrose / Lahmheit", "Zahnprobleme",
+            "Atemwege (COPD)", "Herz / Kreislauf", "Ekzem / Allergie"))
+
+    # Sonstige
+    _label_field_row([
+        ("Sonstige / Medikamente:", False),
+        ("", True),
+    ], [5.5, 12.1])
+
+    # -- ABSCHNITT 3: HALTUNG & BEWEGUNG ---------------------------------
+    sekt("Haltung & Bewegung", "3")
+
+    _p(cbz("Einzelbox", "Paddockbox", "Offenstall",
+            pre="Haltungsform:"), space_before=Pt(4))
+    _p(cbz("Selbsttränke (unbegrenzt)",
+            "Eimer (tägl. Menge: ____ L)",
+            "Bach / Teich / Naturquelle", pre="Wasser:"))
+    _p(cbz("keine", "< 30 min", "30–60 min",
+            "1–2 h", "> 2 h", pre="Bewegung / Arbeit:"))
+
+    # -- ABSCHNITT 4: WEIDE & GRÜNFUTTER --------------------------------
+    sekt("Weide & Grünfutter", "4")
+
+    _p(cbz("kein Weidegang",
+            "Paddock / Koppel (kein Bewuchs)",
+            "Weide (mäßiger Bewuchs)",
+            "Weide (üppiger Bewuchs)", pre="Weidetyp:"),
+       space_before=Pt(4))
+
+    # Weidestunden + Saison
+    _label_field_row([
+        ("Weidegang tägl.:", False),
+        ("", True),
+        ("h/Tag", False),
+        ("", False),
+        ("Weidesaison:", False),
+        ("von:", False),
+        ("", True),
+        ("bis: ____________", False),
+    ], [3.8, 1.5, 1.5, 0.3, 2.6, 1.2, 2.5, 4.2])
+
+    # ====================================================================
+    # SEITE 2  (Seitenumbruch)
+    # ====================================================================
+    doc.add_page_break()
+
+    # -- Kopf Seite 2 ---------------------------------------------------
+    sekt_tbl2 = doc.add_table(rows=1, cols=1)
+    sekt_tbl2.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _remove_table_borders(sekt_tbl2)
+    cell = sekt_tbl2.cell(0, 0)
+    _set_cell_shading(cell, DB)
+    _cell_text(cell, "  Erhebungsblatt  (Fortsetzung)",
+               bold=True, size=10, color=WHI)
+    _set_row_height(sekt_tbl2.rows[0], 0.9)
+    tbl_pr = sekt_tbl2._tbl.tblPr
+    tbl_w = parse_xml(
+        f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+    existing = tbl_pr.find(qn('w:tblW'))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    tbl_pr.append(tbl_w)
+
+    # -- ABSCHNITT 5: GRUNDFUTTER / HEU / RAUFUTTER ----------------------
+    sekt("Grundfutter / Heu / Raufutter", "5")
+    _p("Heu, Heulage, Stroh, Heucobs, Häcksel, Silage, Faserpellets u.ä.",
+       size=8.5, color="808080", space_before=Pt(2))
+
+    data_grid(
+        spalten=["Produkt / Beschreibung",
+                 "Qualität  (sehr gut / gut / mittel / gering)",
+                 "kg/Tag (FM)", "Verlust %", "Anmerkung"],
+        zeilen=3,
+        col_cm=[5.8, 5.0, 2.2, 2.0, 2.6],
+        row_h_cm=1.1,
+    )
+
+    # Heu-Vorlage / Mahlzeiten / Einweichen
+    _label_field_row([
+        ("Vorlage:", False),
+        (f"{cb('Boden')}  {cb('Raufe')}", False),
+        ("", False),
+        ("Mahlz./Tag:", False),
+        ("", True),
+        ("", False),
+        ("Einweichen:", False),
+        (f"{cb('nein')}  {cb('ja, ___ min')}", False),
+    ], [1.8, 3.6, 0.2, 2.4, 1.2, 0.2, 2.4, 5.8])
+
+    # -- ABSCHNITT 6: KRAFTFUTTER & ERGÄNZUNGEN -------------------------
+    sekt("Kraftfutter, Ergänzungsfutter & Mineralien", "6")
+    _p("Müsli, Pellets, Mineralfutter, Öle, Supplemente, Kräuter, Leckerlis",
+       size=8.5, color="808080", space_before=Pt(2))
+
+    data_grid(
+        spalten=["Produkt / Handelsname", "Hersteller",
+                 "Menge g oder kg/Tag",
+                 "Verabreichung (morg. / abend. / ges.)", "Anmerkung"],
+        zeilen=5,
+        col_cm=[5.5, 3.2, 2.8, 3.5, 2.6],
+        row_h_cm=1.0,
+    )
+
+    # -- ABSCHNITT 7: BEOBACHTUNGEN & ALLGEMEINZUSTAND -------------------
+    sekt("Beobachtungen & Allgemeinzustand", "7")
+
+    beob_data = [
+        ("Fressverhalten:",
+         ["normal", "wählerisch", "hastig / gierig", "wenig Appetit"]),
+        ("Kotbeschaffenheit:",
+         ["normal", "zu fest / trocken",
+          "zu weich / breiig", "Kotwasser"]),
+        ("Fellbild:",
+         ["glänzend / gepflegt", "matt / stumpf",
+          "auffällig / sonstiges: _________"]),
+        ("Körperkondition:",
+         ["zu dünn", "gut", "zu dick"]),
+    ]
+    beob_tbl = doc.add_table(rows=len(beob_data), cols=2)
+    beob_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    tbl_pr = beob_tbl._tbl.tblPr
+    tbl_w = parse_xml(
+        f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+    existing = tbl_pr.find(qn('w:tblW'))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    tbl_pr.append(tbl_w)
+    for r, (lab, opts) in enumerate(beob_data):
+        c0 = beob_tbl.rows[r].cells[0]
+        c1 = beob_tbl.rows[r].cells[1]
+        # Spaltenbreiten
+        for c, w in [(c0, 3.8), (c1, 13.8)]:
+            tc_pr = c._tc.get_or_add_tcPr()
+            cw = parse_xml(
+                f'<w:tcW {nsdecls("w")} w:w="{int(w * 567)}" w:type="dxa"/>')
+            existing_w = tc_pr.find(qn('w:tcW'))
+            if existing_w is not None:
+                tc_pr.remove(existing_w)
+            tc_pr.append(cw)
+        bg = WHI if (r % 2 == 0) else HG
+        _set_cell_shading(c0, bg)
+        _set_cell_shading(c1, bg)
+        _set_cell_borders_all(c0)
+        _set_cell_borders_all(c1)
+        _cell_text(c0, lab, bold=True, size=10)
+        _cell_text(c1, "    ".join(cb(o) for o in opts), size=10)
+
+    # -- ABSCHNITT 8: NOTIZEN --------------------------------------------
+    sekt("Notizen & besondere Beobachtungen", "8")
+
+    nz_tbl = doc.add_table(rows=5, cols=1)
+    nz_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+    _remove_table_borders(nz_tbl)
+    tbl_pr = nz_tbl._tbl.tblPr
+    tbl_w = parse_xml(
+        f'<w:tblW {nsdecls("w")} w:w="{int(17.6 * 567)}" w:type="dxa"/>')
+    existing = tbl_pr.find(qn('w:tblW'))
+    if existing is not None:
+        tbl_pr.remove(existing)
+    tbl_pr.append(tbl_w)
+    for r in range(5):
+        _set_row_height(nz_tbl.rows[r], 0.7)
+        cell = nz_tbl.rows[r].cells[0]
+        _set_cell_border_bottom(cell)
+
+    # -- SCHLUSSZEILE ----------------------------------------------------
+    p_line2 = doc.add_paragraph()
+    p_line2.paragraph_format.space_before = Pt(4)
+    p_line2.paragraph_format.space_after  = Pt(2)
+    p_pr2 = p_line2._p.get_or_add_pPr()
+    p_borders2 = parse_xml(
+        f'<w:pBdr {nsdecls("w")}>'
+        f'  <w:bottom w:val="single" w:sz="8" w:space="1" w:color="{DB}"/>'
+        f'</w:pBdr>')
+    p_pr2.append(p_borders2)
+
+    _label_field_row([
+        ("Ausgefüllt am:", False),
+        ("", True),
+        ("Bitte vollständig und nach bestem Wissen ausfüllen — "
+         "alle Angaben werden vertraulich behandelt.", False),
+    ], [2.5, 5.5, 9.6])
+
+    # -- FUSSZEILE -------------------------------------------------------
+    _p("Gurktaler Pferdefutter-Rationsrechner  |  "
+       "Dieses Formular dient der internen Datenhaltung und Fütterungsberatung.",
+       size=8, color="808080", space_before=Pt(2))
+
+    doc.save(ziel_pfad)
 
 
 # ---------------------------------------------------------------------------

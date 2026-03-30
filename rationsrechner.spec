@@ -44,6 +44,9 @@ a = Analysis(
         # PyQt6-Extras
         'PyQt6.sip',
         'PyQt6.QtPrintSupport',
+        # python-docx (lazy import in export_module)
+        'docx',
+        'lxml',
     ],
     hookspath=[],
     hooksconfig={},

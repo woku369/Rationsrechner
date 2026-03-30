@@ -166,6 +166,13 @@ class PferdDialog(QDialog):
         self.alter_spin.setValue(self.pferd.get("alter_jahre", 8))
         form.addRow("Alter:", self.alter_spin)
 
+        self.geburtsjahr_spin = QSpinBox()
+        self.geburtsjahr_spin.setRange(0, 2030)
+        self.geburtsjahr_spin.setSpecialValueText("\u2013 nicht angegeben \u2013")
+        self.geburtsjahr_spin.setValue(self.pferd.get("geburtsjahr") or 0)
+        self.geburtsjahr_spin.valueChanged.connect(self._geburtsjahr_geaendert)
+        form.addRow("Geburtsjahr:", self.geburtsjahr_spin)
+
         self.rasse_combo = QComboBox()
         self.rasse_combo.setMaxVisibleItems(25)
         _fuelle_rassen_combo(self.rasse_combo)
@@ -320,6 +327,7 @@ class PferdDialog(QDialog):
             "gewicht_kg":           self.gewicht_spin.value(),
             "stockmass_cm":         self.stockmass_spin.value() or None,
             "alter_jahre":          self.alter_spin.value(),
+            "geburtsjahr":          self.geburtsjahr_spin.value() or None,
             "rasse_typ":            self.rasse_combo.currentText(),
             "nutzung":              self.nutzung_combo.currentData(),
             "geschlecht":           self.geschlecht_combo.currentText(),
@@ -356,6 +364,12 @@ class PferdDialog(QDialog):
 
         database.speichere_pferd(daten)
         self.accept()
+
+    def _geburtsjahr_geaendert(self, year: int):
+        if year > 0:
+            from datetime import date
+            alter = date.today().year - year
+            self.alter_spin.setValue(max(0.0, float(alter)))
 
     def _toggle_override(self, aktiv: bool):
         """Aktiviert / deaktiviert die Override-Eingabefelder."""

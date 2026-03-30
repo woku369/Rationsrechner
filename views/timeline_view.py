@@ -67,16 +67,20 @@ class TimelineDialog(QDialog):
         self.tabelle = QTableWidget(0, 5)
         self.tabelle.setHorizontalHeaderLabels(
             ["Status", "Erstellt am", "Heu kg/Tag", "Kommentar", "ID"])
-        self.tabelle.horizontalHeader().setSectionResizeMode(
-            3, QHeaderView.ResizeMode.Stretch)
+        h_header = self.tabelle.horizontalHeader()
+        assert h_header is not None
+        h_header.setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
         self.tabelle.setColumnWidth(0, 110)
         self.tabelle.setColumnWidth(1, 130)
         self.tabelle.setColumnWidth(2, 90)
         self.tabelle.setColumnHidden(4, True)  # ID verstecken
         self.tabelle.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tabelle.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.tabelle.verticalHeader().setDefaultSectionSize(32)
-        self.tabelle.currentRowChanged.connect(self._zeile_gewaehlt)
+        v_header = self.tabelle.verticalHeader()
+        assert v_header is not None
+        v_header.setDefaultSectionSize(32)
+        self.tabelle.currentCellChanged.connect(
+            lambda cur_row, _c, _pr, _pc: self._zeile_gewaehlt(cur_row))
         layout.addWidget(self.tabelle, stretch=2)
 
         # Detail-Bereich

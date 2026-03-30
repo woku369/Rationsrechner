@@ -320,7 +320,7 @@ class MainWindow(QMainWindow):
         erh_btn = QPushButton("  📋  Erhebungsblatt")
         erh_btn.setObjectName("nav_btn")
         erh_btn.setFixedHeight(44)
-        erh_btn.setToolTip("Druckbares Leer-Formular zur Ist-Status-Erhebung im Stall (PDF)")
+        erh_btn.setToolTip("Druckbares Leer-Formular zur Ist-Status-Erhebung im Stall (PDF / DOCX)")
         erh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         erh_btn.clicked.connect(self._erhebungsblatt_drucken)
         layout.addWidget(erh_btn)
@@ -333,21 +333,25 @@ class MainWindow(QMainWindow):
         return sidebar
 
     def _erhebungsblatt_drucken(self):
-        """Speichert ein druckbares Leer-Erhebungsformular als PDF."""
+        """Speichert ein druckbares Leer-Erhebungsformular als PDF oder DOCX."""
         import os
         vorschlag = os.path.join(
             os.path.expanduser("~"),
             "Pferd_Erhebungsblatt.pdf"
         )
-        pfad, _ = QFileDialog.getSaveFileName(
+        pfad, gewaehlter_filter = QFileDialog.getSaveFileName(
             self, "Erhebungsblatt speichern", vorschlag,
-            "PDF-Datei (*.pdf)"
+            "PDF-Datei (*.pdf);;Word-Datei (*.docx)"
         )
         if not pfad:
             return
         try:
-            from export_module import export_erhebungsblatt_pdf
-            export_erhebungsblatt_pdf(pfad)
+            if pfad.lower().endswith(".docx"):
+                from export_module import export_erhebungsblatt_docx
+                export_erhebungsblatt_docx(pfad)
+            else:
+                from export_module import export_erhebungsblatt_pdf
+                export_erhebungsblatt_pdf(pfad)
             QMessageBox.information(
                 self, "Fertig",
                 f"Erhebungsblatt gespeichert:\n{pfad}\n\n"
@@ -358,7 +362,7 @@ class MainWindow(QMainWindow):
                 os.startfile(pfad)
         except Exception as e:
             QMessageBox.critical(self, "Fehler",
-                                 f"PDF konnte nicht erstellt werden:\n{e}")
+                                 f"Datei konnte nicht erstellt werden:\n{e}")
 
     def _show_view(self, key: str):
         if key in self.views:

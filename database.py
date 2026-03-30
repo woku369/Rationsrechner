@@ -108,6 +108,11 @@ def init_db():
                 conn.execute(f"ALTER TABLE pferde ADD COLUMN {col} {typ}")
             except Exception:
                 pass
+        # Migration: pferde — Geburtsjahr (für automatische Altersberechnung)
+        try:
+            conn.execute("ALTER TABLE pferde ADD COLUMN geburtsjahr INTEGER DEFAULT NULL")
+        except Exception:
+            pass
         # Migration: futtermittel — Preis pro kg (für Rationskostenberechnung)
         try:
             conn.execute("ALTER TABLE futtermittel ADD COLUMN preis_pro_kg REAL DEFAULT 0.0")
