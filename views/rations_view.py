@@ -494,15 +494,7 @@ class RationsView(QWidget):
 
     def lade_pferde(self):
         """Muss aufgerufen werden wenn Tab aktiviert wird."""
-        with database.get_connection() as conn:
-            rows = conn.execute("""
-                SELECT p.*, k.name as kunden_name
-                FROM pferde p
-                JOIN kunden k ON p.kunde_id = k.id
-                ORDER BY k.name, p.name
-            """).fetchall()
-
-        self._pferde = [dict(r) for r in rows]
+        self._pferde = database.alle_pferde_mit_kunden()
         self.pferd_combo.blockSignals(True)
         self.pferd_combo.clear()
         self.pferd_combo.addItem("– Pferd auswählen –", None)

@@ -74,6 +74,8 @@ Die App wächst mit der Datenlage mit.
 | Globaler Exception-Handler (Fehler-Dialog + Log bei EXE-Crash) | ✅ fertig (v0.7) |
 | pytest-Tests auf 35 erweitert | ✅ fertig (v0.7) |
 | hiddenimports aller Views in PyInstaller-Spec | ✅ fertig (v0.7) |
+| DB-Schicht-Refaktorierung: direkte conn.execute() in Views → database.*-Funktionen | ✅ fertig (v0.7.2) |
+| pytest-Tests auf 60 erweitert (test_stockmass_validierung.py) | ✅ fertig (v0.7.2) |
 
 ---
 

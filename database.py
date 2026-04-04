@@ -1619,6 +1619,47 @@ def ist_analyse_vollstaendig(row: dict) -> bool:
                for f in PFLICHTFELDER)
 
 
+def dashboard_zaehler() -> dict:
+    """Gibt Zählwerte für das Dashboard zurück."""
+    with get_connection() as conn:
+        return {
+            "kunden": conn.execute("SELECT COUNT(*) FROM kunden").fetchone()[0],
+            "pferde": conn.execute("SELECT COUNT(*) FROM pferde").fetchone()[0],
+            "futter": conn.execute("SELECT COUNT(*) FROM futtermittel WHERE aktiv=1").fetchone()[0],
+            "rationen": conn.execute("SELECT COUNT(*) FROM rationen WHERE aktiv=1").fetchone()[0],
+        }
+
+
+def loesche_kunde(kunde_id: int) -> None:
+    """Löscht einen Kunden (und per CASCADE alle zugehörigen Pferde)."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM kunden WHERE id=?", (kunde_id,))
+
+
+def loesche_pferd(pferd_id: int) -> None:
+    """Löscht ein Pferd."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM pferde WHERE id=?", (pferd_id,))
+
+
+def deaktiviere_futtermittel(futtermittel_id: int) -> None:
+    """Deaktiviert ein Futtermittel (Soft-Delete, aktiv=0)."""
+    with get_connection() as conn:
+        conn.execute("UPDATE futtermittel SET aktiv=0 WHERE id=?", (futtermittel_id,))
+
+
+def alle_pferde_mit_kunden() -> list:
+    """Gibt alle Pferde mit Kundennamen zurück, sortiert nach Kunde, Pferd."""
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT p.*, k.name as kunden_name
+            FROM pferde p
+            JOIN kunden k ON p.kunde_id = k.id
+            ORDER BY k.name, p.name
+        """).fetchall()
+    return [dict(r) for r in rows]
+
+
 def alle_futtermittel(kategorie: str = None) -> list:
     with get_connection() as conn:
         if kategorie:

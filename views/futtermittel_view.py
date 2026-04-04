@@ -799,7 +799,5 @@ class FuttermittelView(QWidget):
             f"'{fm['name']}' wirklich löschen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if antwort == QMessageBox.StandardButton.Yes:
-            from database import get_connection
-            with get_connection() as conn:
-                conn.execute("UPDATE futtermittel SET aktiv=0 WHERE id=?", (fm["id"],))
+            database.deaktiviere_futtermittel(fm["id"])
             self._lade_daten()

@@ -3,7 +3,7 @@ Gurktaler Pferdefutter-Rationsrechner
 Hauptanwendung - PyQt6
 """
 
-APP_VERSION = "0.7.1"
+APP_VERSION = "0.7.2"
 APP_NAME    = "Gurktaler Pferdefutter-Rationsrechner"
 
 import sys

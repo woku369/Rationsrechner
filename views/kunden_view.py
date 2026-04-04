@@ -546,9 +546,7 @@ class KundenView(QWidget):
             f"Kunde '{k['name']}' und alle Pferde wirklich löschen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if antwort == QMessageBox.StandardButton.Yes:
-            from database import get_connection
-            with get_connection() as conn:
-                conn.execute("DELETE FROM kunden WHERE id=?", (k["id"],))
+            database.loesche_kunde(k["id"])
             self._lade_kunden()
             self.pferde_tabelle.setRowCount(0)
 
@@ -578,9 +576,7 @@ class KundenView(QWidget):
             f"Pferd '{p['name']}' wirklich löschen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if antwort == QMessageBox.StandardButton.Yes:
-            from database import get_connection
-            with get_connection() as conn:
-                conn.execute("DELETE FROM pferde WHERE id=?", (p["id"],))
+            database.loesche_pferd(p["id"])
             self._lade_pferde(self._aktueller_kunde_id)
 
 
