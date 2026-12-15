@@ -8,6 +8,16 @@ from dataclasses import dataclass, field
 from typing import Optional
 from bedarfsberechnung import Bedarfswerte
 
+# Aminosäure-Anteile am Rohprotein für Heu (Schätzwerte, keine Analyse):
+# Lysin ~3,8 % des RP, Methionin ~1,3 % des RP.
+HEU_LYSIN_ANTEIL_RP     = 0.038
+HEU_METHIONIN_ANTEIL_RP = 0.013
+
+# Felder, bei denen ein fehlender DB-Wert (NULL) nicht als 0 gewertet,
+# sondern als "unbekannt" gekennzeichnet wird. Ein Ist-Wert mit fehlenden
+# Komponenten ist eine Untergrenze, kein echter Mangel.
+AS_FELDER = ("lysin_g", "methionin_g")
+
 log = logging.getLogger(__name__)
 
 
@@ -47,6 +57,8 @@ class RationsPosition:
     vit_e_mg: float = 0.0
     vit_b1_mg: float = 0.0
     biotin_mcg: float = 0.0
+    # Felder aus AS_FELDER, für die in der DB kein Wert hinterlegt ist
+    fehlende_felder: tuple = ()
 
 
 @dataclass
@@ -82,6 +94,12 @@ class RationsErgebnis:
     # Prozentwerte bezogen auf TS
     nsc_pct_von_ts: float = 0.0
     staerke_pct_von_ts: float = 0.0
+
+    # Felder, deren Ist-Wert unvollständig ist (mind. eine Position ohne Wert)
+    # → Ist-Wert ist eine Untergrenze. Positionsnamen je Feld in
+    #   positionen_ohne_wert.
+    unvollstaendige_felder: list = field(default_factory=list)
+    positionen_ohne_wert: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -148,6 +166,12 @@ def berechne_ration(positionen: list[RationsPosition]) -> RationsErgebnis:
         erg.vit_b1_mg       += tm_kg * pos.vit_b1_mg
         erg.biotin_mcg      += tm_kg * pos.biotin_mcg
 
+        if tm_kg > 0:
+            for feld in pos.fehlende_felder:
+                erg.positionen_ohne_wert.setdefault(feld, []).append(pos.name)
+
+    erg.unvollstaendige_felder = sorted(erg.positionen_ohne_wert)
+
     if erg.trockenmasse_kg > 0:
         erg.staerke_pct_von_ts = (erg.staerke_g / erg.trockenmasse_kg) / 10
         erg.nsc_pct_von_ts     = (erg.nsc_g     / erg.trockenmasse_kg) / 10
@@ -205,7 +229,9 @@ def position_aus_db_row(row: dict, menge_kg: float) -> RationsPosition:
         futtermittel_id = row["id"],
         name            = row["name"],
         menge_kg        = menge_kg,
-        wassergehalt_pct= row.get("wassergehalt_pct") or 12.0,
+        # 0 % Wasser (z. B. Öl) ist gültig → nur bei fehlendem Wert 12 % annehmen
+        wassergehalt_pct= (12.0 if row.get("wassergehalt_pct") is None
+                           else row["wassergehalt_pct"]),
         energie_mj_me   = s("energie_mj_me"),
         rohprotein_pct  = s("rohprotein_pct"),
         lysin_g         = s("lysin_g"),
@@ -231,6 +257,7 @@ def position_aus_db_row(row: dict, menge_kg: float) -> RationsPosition:
         vit_e_mg        = s("vit_e_mg"),
         vit_b1_mg       = s("vit_b1_mg"),
         biotin_mcg      = s("biotin_mcg"),
+        fehlende_felder = tuple(f for f in AS_FELDER if row.get(f) is None),
     )
 
 
@@ -252,8 +279,11 @@ def heu_als_position(qualitaet: dict, menge_kg: float,
         wassergehalt_pct= 12.0,
         energie_mj_me   = e_mitte,
         rohprotein_pct  = rp_mitte,
-        lysin_g         = rp_mitte * 0.038,    # Lysin ~3,8% vom RP bei Heu
-        methionin_g     = rp_mitte * 0.013,    # Methionin ~1,3% vom RP bei Heu
+        # rp_mitte ist in % TS → ×10 = g RP/kg TS; davon Lysin ~3,8 % bzw.
+        # Methionin ~1,3 % des RP (Schätzwert Wiesenheu). Vorher fehlte der
+        # Faktor 10 (Ergebnis um Faktor 10 zu niedrig).
+        lysin_g         = rp_mitte * 10 * HEU_LYSIN_ANTEIL_RP,
+        methionin_g     = rp_mitte * 10 * HEU_METHIONIN_ANTEIL_RP,
         rohfaser_pct    = 30.0,
         zucker_pct      = zs_max * 0.6,
         staerke_pct     = zs_max * 0.2,

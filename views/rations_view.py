@@ -1174,12 +1174,17 @@ class RationsView(QWidget):
     # ----------------------------------------------------------------
 
     def _befuelle_vergleich(self, bedarf, ist, diff):
+        # Aminosäuren: fehlen Werte einzelner Futtermittel, ist der Ist-Wert
+        # nur eine Untergrenze → in der Bezeichnung kennzeichnen.
+        unvollst = set(getattr(ist, "unvollstaendige_felder", []) or [])
+        lys_name = "Lysin (unvollst. ≥)" if "lysin_g" in unvollst else "Lysin"
+        met_name = "Methionin (unvollst. ≥)" if "methionin_g" in unvollst else "Methionin"
         kennzahlen = [
             ("Trockenmasse", "kg/Tag",  bedarf.trockenmasse_kg, ist.trockenmasse_kg),
             ("Energie",      "MJ/Tag",  bedarf.energie_mj,      ist.energie_mj),
             ("Rohprotein",   "g/Tag",   bedarf.rp_g,            ist.rohprotein_g),
-            ("Lysin",        "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
-            ("Methionin",    "g/Tag",   bedarf.methionin_g,     ist.methionin_g),
+            (lys_name,       "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
+            (met_name,       "g/Tag",   bedarf.methionin_g,     ist.methionin_g),
             ("Rohfett",      "g/Tag",   None,                   ist.rohfett_g),
             ("Rohfaser",     "g/Tag",   None,                   ist.rohfaser_g),
             ("Stärke",       "% TS",    bedarf.stärke_max_pct,  ist.staerke_pct_von_ts),
@@ -1218,7 +1223,14 @@ class RationsView(QWidget):
                 self.vergleich_tabelle.setRowHeight(row, 6)
                 continue
 
-            self.vergleich_tabelle.setItem(row, 0, QTableWidgetItem(name))
+            name_item = QTableWidgetItem(name)
+            if "(unvollst." in name:
+                feld = "lysin_g" if name.startswith("Lysin") else "methionin_g"
+                ohne = ", ".join(getattr(ist, "positionen_ohne_wert", {}).get(feld, []))
+                name_item.setToolTip(
+                    "Kein Wert hinterlegt für: " + ohne +
+                    ". Der Ist-Wert ist eine Untergrenze, kein gesicherter Mangel.")
+            self.vergleich_tabelle.setItem(row, 0, name_item)
             self.vergleich_tabelle.setItem(row, 1, QTableWidgetItem(einheit))
 
             if bed_val is not None:

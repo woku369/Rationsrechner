@@ -67,7 +67,8 @@ class FuttermittelDialog(QDialog):
         self.wasser_spin    = QDoubleSpinBox()
         self.wasser_spin.setRange(0, 95)
         self.wasser_spin.setSuffix(" %")
-        self.wasser_spin.setValue(self.fm.get("wassergehalt_pct", 12.0) or 12.0)
+        _w = self.fm.get("wassergehalt_pct")
+        self.wasser_spin.setValue(12.0 if _w is None else _w)   # 0 % (Öl) ist gültig
         self.quelle_edit    = QLineEdit(self.fm.get("quelle", "") or "")
 
         self.preis_spin     = QDoubleSpinBox()
@@ -83,6 +84,20 @@ class FuttermittelDialog(QDialog):
         t1.addRow("Kategorie:",     self.kat_combo)
         t1.addRow("Typ:",           self.typ_edit)
         t1.addRow("Wassergehalt:",  self.wasser_spin)
+
+        # Bezugsbasis der eingegebenen Nährwerte. Etiketten geben Werte je kg
+        # Frischmasse (FM, "wie gefüttert") an; gespeichert wird je kg TS.
+        self.bezug_combo = QComboBox()
+        self.bezug_combo.addItem("je kg TS (Trockenmasse) – wie gespeichert", "TS")
+        self.bezug_combo.addItem("je kg FM (Etikett, wie gefüttert) – wird umgerechnet", "FM")
+        # Neues Futtermittel: Werte kommen meist vom Etikett → FM vorwählen.
+        # Bestehendes Futtermittel: Felder zeigen gespeicherte TS-Werte → TS.
+        self.bezug_combo.setCurrentIndex(0 if self.fm.get("id") else 1)
+        self.bezug_combo.setToolTip(
+            "Bei 'FM' werden beim Speichern alle Nährwerte (inkl. Energie) "
+            "durch (1 − Wassergehalt/100) geteilt. Die Feldbeschriftungen "
+            "zeigen immer die TS-Einheit der Datenbank.")
+        t1.addRow("Nährwerte eingegeben:", self.bezug_combo)
         t1.addRow("Datenquelle:",   self.quelle_edit)
         t1.addRow("Preis (€/kg):",  self.preis_spin)
         tabs.addTab(tab1, "Allgemein")
@@ -217,7 +232,10 @@ class FuttermittelDialog(QDialog):
         wasser = self.wasser_spin.value() or 12.0
         ts_faktor = 1.0 / (1.0 - wasser / 100.0)  # z.B. 12% → ÷ 0,88 = × 1,1364
 
+        # Alle Etikettwerte – auch die Energie (MJ/kg) – beziehen sich auf
+        # kg Frischmasse und müssen auf kg TS umgerechnet werden.
         ts_felder = {
+            "energie_mj_me",
             "rohprotein_pct", "rohfett_pct", "rohfaser_pct",
             "staerke_pct", "zucker_pct",
             "calcium_g", "phosphor_g", "magnesium_g", "natrium_g", "kalium_g",
@@ -232,8 +250,7 @@ class FuttermittelDialog(QDialog):
             if key in self.f:
                 try:
                     val = float(wert)
-                    # FM → TS konvertieren (Energie direkt übernehmen, da MJ/kg FM schon
-                    # auf ME-Basis angegeben; alle anderen Felder umrechnen)
+                    # FM → TS konvertieren (alle Nährwertfelder inkl. Energie)
                     if key in ts_felder:
                         val = round(val * ts_faktor, 3)
                     self.f[key].setValue(val)
@@ -242,6 +259,8 @@ class FuttermittelDialog(QDialog):
                     pass
 
         if erkannt > 0:
+            # Werte sind bereits auf TS umgerechnet → keine zweite Umrechnung
+            self.bezug_combo.setCurrentIndex(self.bezug_combo.findData("TS"))
             self.ocr_status.setText(
                 f"✓ {erkannt} Nährwerte erkannt und auf TS-Basis umgerechnet "
                 f"(÷ {1 - wasser/100:.2f}, {wasser:.0f}% Wasser). Bitte prüfen!"
@@ -275,6 +294,16 @@ class FuttermittelDialog(QDialog):
         for key, widget in self.f.items():
             val = widget.value()
             daten[key] = val if val > 0 else None
+
+        # Etikettwerte (FM) → TS umrechnen, damit sie nicht mit TS-kg
+        # multipliziert und so um den Wasseranteil unterschätzt werden
+        if self.bezug_combo.currentData() == "FM":
+            try:
+                daten.update(database.fm_zu_ts(
+                    {k: daten[k] for k in self.f}, daten["wassergehalt_pct"]))
+            except ValueError as e:
+                QMessageBox.warning(self, "Fehler", str(e))
+                return
 
         # NSC berechnen
         st = (daten.get("staerke_pct") or 0)
@@ -547,7 +576,8 @@ class MischfutterDialog(QDialog):
             "hersteller":       self.hersteller_edit.text().strip() or None,
             "kategorie":        "Mischfutter",
             "produkt_typ":      "Eigenmischung",
-            "wassergehalt_pct": naehr.get("wassergehalt_pct") or 12.0,
+            "wassergehalt_pct": (12.0 if naehr.get("wassergehalt_pct") is None
+                                 else naehr["wassergehalt_pct"]),
             "quelle":           self.quelle_edit.text().strip() or "Eigene Mischung",
             **{k: naehr_clean.get(k) for k in [
                 "energie_mj_me", "rohprotein_pct", "lysin_g", "methionin_g",

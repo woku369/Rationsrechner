@@ -195,6 +195,8 @@ def init_db():
         _seed_markenfuttermittel(conn)
         _seed_supplement_katalog(conn)           # Erstbefüllung
         _migrate_supplement_katalog(conn)        # Neue Einträge in bestehende DBs einpflegen
+        _migrate_fm_ts_bezug(conn)               # FM-Etikettwerte → TS (12/2026)
+        _aktualisiere_alle_mischfutter(conn)     # Mischungen aus Komponenten neu rechnen
         conn.commit()
 
 
@@ -212,6 +214,11 @@ NAEHR_FELDER = [
 ]
 
 
+# Felder, die in einer Mischung nur berechnet werden, wenn ALLE Komponenten
+# einen Wert haben. Sonst wird ein Teilwert als scheinbarer Mangel angezeigt.
+MISCH_FELDER_NUR_VOLLSTAENDIG = ("lysin_g", "methionin_g")
+
+
 def berechne_misch_naehrstoffe(komponenten: list) -> dict:
     """
     Berechnet gewichtete Nährwerte einer Eigenmischung.
@@ -222,10 +229,13 @@ def berechne_misch_naehrstoffe(komponenten: list) -> dict:
     if not komponenten:
         return {}
 
-    # TS-kg pro Komponente
+    # TS-kg pro Komponente (Wassergehalt 0 % – z. B. Öl – ist ein gültiger Wert
+    # und darf nicht durch den Standard 12 % ersetzt werden)
     dm_kg = []
     for fm, kg in komponenten:
-        wasser = fm.get("wassergehalt_pct") or 12.0
+        wasser = fm.get("wassergehalt_pct")
+        if wasser is None:
+            wasser = 12.0
         dm_kg.append(kg * (1.0 - wasser / 100.0))
 
     total_dm = sum(dm_kg)
@@ -241,6 +251,13 @@ def berechne_misch_naehrstoffe(komponenten: list) -> dict:
         ) / total_dm
         result[feld] = wert  # 0.0 wenn keine der Komponenten den Wert hat
 
+    # Aminosäuren: fehlt der Wert bei einer Komponente mit TS-Anteil, ist der
+    # gewichtete Mittelwert nicht aussagekräftig (fehlend ≠ 0) → None.
+    for feld in MISCH_FELDER_NUR_VOLLSTAENDIG:
+        if any(fm.get(feld) is None and dm > 0
+               for (fm, _), dm in zip(komponenten, dm_kg)):
+            result[feld] = None
+
     # NSC = Stärke + Zucker
     result["nsc_pct"] = (result.get("staerke_pct") or 0) + (result.get("zucker_pct") or 0)
 
@@ -248,6 +265,97 @@ def berechne_misch_naehrstoffe(komponenten: list) -> dict:
     result["wassergehalt_pct"] = (1.0 - total_dm / total_fm) * 100.0 if total_fm > 0 else 12.0
     result["_anteil_gesamt_kg"] = total_fm
     return result
+
+
+# Nährstofffelder, die je kg TS gespeichert werden (ohne Wassergehalt)
+TS_NAEHR_FELDER = NAEHR_FELDER + ["nsc_pct"]
+
+# Datensätze, die nachweislich mit Etikettwerten (je kg Frischmasse / OS)
+# statt je kg TS erfasst wurden. Erkennung über Name + Etikett-Rohprotein,
+# damit eine bereits korrigierte oder manuell geänderte Zeile nicht
+# erneut umgerechnet wird.
+#   WES Sensitive Bodyguard: Etikett 49000026 (PDF 05.03.2026) RP 35 %,
+#   Lysin 6,3 %, Methionin 2,2 % – genau diese Werte stehen in der DB.
+_FM_ERFASSTE_EINTRAEGE = [
+    # (name, rohprotein_pct lt. Etikett, lysin_g lt. Etikett)
+    ("WES Sensitive Bodyguard", 35.0, 63.0),
+]
+_FM_TS_HINWEIS = " | auf TS umgerechnet (Etikett FM ÷ (1 − Wasser)), 12/2026"
+
+
+def fm_zu_ts(werte: dict, wassergehalt_pct: float) -> dict:
+    """Rechnet Nährwerte von 'je kg FM' (Etikett) auf 'je kg TS' um.
+
+    Gilt für alle Nährstofffelder inkl. Energie (MJ/kg auf dem Etikett sind
+    ebenfalls je kg FM). Fehlende Werte (None) bleiben None.
+    """
+    ts_anteil = 1.0 - (wassergehalt_pct or 0.0) / 100.0
+    if ts_anteil <= 0:
+        raise ValueError("Wassergehalt muss unter 100 % liegen")
+    return {k: (None if v is None else v / ts_anteil) for k, v in werte.items()}
+
+
+def _migrate_fm_ts_bezug(conn: sqlite3.Connection):
+    """Korrigiert Futtermittel, deren Etikettwerte (FM) als TS-Werte gespeichert
+    wurden. Ohne Korrektur werden sie mit TS-kg multipliziert und dadurch um
+    den Wasseranteil (bei 12 % Wasser: −12 %) unterschätzt."""
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    for name, rp_fm, lys_fm in _FM_ERFASSTE_EINTRAEGE:
+        rows = cur.execute(
+            "SELECT * FROM futtermittel WHERE name=? AND rohprotein_pct=? "
+            "AND lysin_g=?", (name, rp_fm, lys_fm)).fetchall()
+        for row in rows:
+            row = dict(row)
+            if _FM_TS_HINWEIS.strip(" |") in (row.get("quelle") or ""):
+                continue
+            wasser = row.get("wassergehalt_pct")
+            if wasser is None:
+                wasser = 12.0
+            neu = fm_zu_ts({f: row.get(f) for f in TS_NAEHR_FELDER}, wasser)
+            setz = ", ".join(f"{f}=?" for f in neu)
+            conn.execute(
+                f"UPDATE futtermittel SET {setz}, quelle=?, aenderungsdatum=? "
+                f"WHERE id=?",
+                [*neu.values(), (row.get("quelle") or "") + _FM_TS_HINWEIS,
+                 datetime.now().isoformat(), row["id"]])
+
+
+def _aktualisiere_alle_mischfutter(conn: sqlite3.Connection):
+    """Rechnet gespeicherte Eigenmischungen aus ihren aktuellen Komponenten neu.
+
+    Die Nährwerte einer Mischung werden beim Speichern fest in 'futtermittel'
+    abgelegt. Ändern sich Komponenten (Korrektur, neue Herstellerwerte),
+    bleibt die Mischung sonst auf dem alten Stand.
+    """
+    misch_ids = [r[0] for r in conn.execute(
+        "SELECT DISTINCT misch_fm_id FROM mischfuttermittel_komponenten")]
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    for misch_id in misch_ids:
+        komp = cur.execute(
+            "SELECT f.*, mk.anteil_kg AS _anteil FROM mischfuttermittel_komponenten mk "
+            "JOIN futtermittel f ON f.id = mk.komponente_fm_id "
+            "WHERE mk.misch_fm_id=? ORDER BY mk.sort_order", (misch_id,)).fetchall()
+        komponenten = [(dict(r), r["_anteil"]) for r in komp]
+        naehr = berechne_misch_naehrstoffe(komponenten)
+        if not naehr:
+            continue
+        werte = {f: (naehr.get(f) if naehr.get(f) else None) for f in TS_NAEHR_FELDER}
+        werte["wassergehalt_pct"] = naehr["wassergehalt_pct"]
+        alt = conn.execute(
+            f"SELECT {', '.join(werte)} FROM futtermittel WHERE id=?",
+            (misch_id,)).fetchone()
+        if alt is None:
+            continue
+        geaendert = any(
+            (a is None) != (n is None) or (a is not None and abs(a - n) > 1e-9)
+            for a, n in zip(tuple(alt), werte.values()))
+        if geaendert:
+            setz = ", ".join(f"{f}=?" for f in werte)
+            conn.execute(
+                f"UPDATE futtermittel SET {setz}, aenderungsdatum=? WHERE id=?",
+                [*werte.values(), datetime.now().isoformat(), misch_id])
 
 
 def speichere_mischfutter(misch_fm_id: int, komponenten: list) -> None:
