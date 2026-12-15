@@ -1515,6 +1515,7 @@ class RationsView(QWidget):
             heu_menge_kg     = heu_menge,
             heu_qualitaet    = heu_q,
             basis_positionen = basis_pos,
+            heu_verlust_pct  = self.heu_verlust_spin.value(),
             parent           = self,
         )
         dlg.exec()

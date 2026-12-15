@@ -166,18 +166,19 @@ def init_db():
                 "WHERE name = ? AND (biotin_mcg IS NULL OR biotin_mcg = 0)",
                 (biotin_wert, biotin_name)
             )
-        # Migration: Beta-Carotin-Konzentration korrigieren (war 92× zu niedrig)
+        # Migration: Beta-Carotin-Konzentration (12/2026: NRC 400 IE/mg statt 555)
         conn.execute(
             "UPDATE supplement_katalog "
             "SET konzentration_je_kg = ?, hinweis = ? "
             "WHERE name = ?",
             (
-                55_500_000.0,
+                40_000_000.0,
                 (
-                    "D-Beta-Carotin; 10% Konzentration -> 100 mg BC/g Pulver. "
-                    "Umrechnung: 1 mg BC x 555 IE/mg (EU-Standard Equiden) = "
-                    "55.500 IE/g = 55.500.000 IE/kg. Vorstufe: Pferd wandelt "
-                    "nach Bedarf um -> kein Ueberdosierungsrisiko bei gesunder Leber."
+                    "D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. "
+                    "Umrechnung NRC 2007: 1 mg BC = 400 IE Vitamin A (Pferd) → "
+                    "40.000 IE/g = 40.000.000 IE/kg. (Früher 555 IE/mg – für "
+                    "Pferde nicht belegt.) Vorstufe: Pferd wandelt nach Bedarf "
+                    "um → kein Überdosierungsrisiko bei gesunder Leber."
                 ),
                 "Vitamin A (Beta-Carotin, 10% Pulver)",
             )
@@ -1270,10 +1271,11 @@ _ALLE_SUPPLEMENTE = [
 
     # ── Selen ──
     ("Selenomethionin (Reinsubstanz, 99%)", "Spurenelement", "selen_mg", "mg",
-     320_000.0, 3.0, 1,
-     "L-Selenomethionin; org. Se-Form; Se-Gehalt ~32%; höchste Bioverfügbarkeit (>90%); "
-     "wird in Muskelprotein eingebaut (Selenprotein P). GfE: 0,1–0,2 mg Se/kg KGW/Tag optimal. "
-     "Einzige org. Se-Form, die §11 FuttMVV erfüllt. BEVORZUGT bei empfindlichen Pferden."),
+     398_700.0, 3.0, 1,
+     "L-Selenomethionin (C₅H₁₁NO₂Se); org. Se-Form; Se-Gehalt 40,3 % (stöchiometrisch); "
+     "höchste Bioverfügbarkeit (>90%); wird in Muskelprotein eingebaut. "
+     "Bedarf ca. 0,1 mg Se/kg TS der Ration (NRC 2007) ≈ 1 mg/Tag bei 500 kg. "
+     "BEVORZUGT bei empfindlichen Pferden."),
     ("Selenhefe (organisch, 0,2% Se)", "Spurenelement", "selen_mg", "mg",
      2_000.0, 3.0, 1,
      "Selenreiche Backhefe; enthält Selenomethionin und andere org. Se-Verbindungen; "
@@ -1281,9 +1283,9 @@ _ALLE_SUPPLEMENTE = [
      "Konzentration kann je nach Produkt 0,1–0,4% Se variieren – Etikett prüfen!"),
     ("Natriumselenit (97%, anorganisch)", "Spurenelement", "selen_mg", "mg",
      440_000.0, 3.0, 0,
-     "NaSeO₃; Se-Gehalt ~45%; anorganisch; schnell verfügbar aber schlechtere Retention. "
+     "Na₂SeO₃; Se-Gehalt ~45%; anorganisch; schnell verfügbar aber schlechtere Retention. "
      "Kann in höheren Dosierungen prooxidativ wirken. Nur wenn org. Formen nicht verfügbar. "
-     "Toxische Breite eng: Bedarf ~2 mg/Tag, toxisch ab ~3–5 mg/Tag bei 500 kg Pferd."),
+     "Bedarf ca. 1 mg/Tag (500 kg); chronisch toxisch ab ca. 2 mg/kg TS (≈ 20 mg/Tag, NRC 2007)."),
     ("Natriumselenat (anorganisch)", "Spurenelement", "selen_mg", "mg",
      415_000.0, 3.0, 0,
      "Na₂SeO₄; höhere intestinale Absorption als Selenit, aber noch anorganisch. "
@@ -1387,10 +1389,11 @@ _ALLE_SUPPLEMENTE = [
 
     # ── Vitamin A ──
     ("Vitamin A (Beta-Carotin, 10% Pulver)", "Vitamin", "vit_a_ie", "IE",
-     55_500_000.0, 30_000.0, 1,
+     40_000_000.0, 30_000.0, 1,
      "D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. "
-     "Umrechnung: 1 mg BC × 555 IE/mg (EU-Standard Equiden) = 55.500 IE/g "
-     "= 55.500.000 IE/kg. Vorstufe: Pferd wandelt nach Bedarf um → kein "
+     "Umrechnung NRC 2007: 1 mg BC = 400 IE Vitamin A (Pferd) → 40.000 IE/g "
+     "= 40.000.000 IE/kg. (Früher 555 IE/mg – für Pferde nicht belegt.) "
+     "Vorstufe: Pferd wandelt nach Bedarf um → kein "
      "Überdosierungsrisiko bei gesunder Leber. "
      "GfE: 44 IE/kg KGW/Tag; Freilandpferde meist ausreichend versorgt."),
     ("Vitamin A (Retinylacetat, 500.000 IE/g)", "Vitamin", "vit_a_ie", "IE",
@@ -1412,7 +1415,7 @@ _ALLE_SUPPLEMENTE = [
      "Thiamin-HCl; wasserlöslich, keine bekannte Toxizität. "
      "Bei Stress, Schilfrohr-Fütterung (Goitrogene) oder Aderlassfarn-Vergiftung erhöhter Bedarf. "
      "Fördert Nervenfunktion, Kohlenhydratstoffwechsel."),
-    ("Vitamin B2 (Riboflavin 98%)", "Vitamin", "vit_b1_mg", "mg",
+    ("Vitamin B2 (Riboflavin 98%)", "Vitamin", "vit_b2_mg", "mg",
      980_000.0, 100.0, 0,
      "Riboflavin; Energiestoffwechsel, Antioxidans-System (FAD). "
      "Meist ausreichend über Heu/Grünfutter gedeckt."),
@@ -1447,10 +1450,11 @@ _ALLE_SUPPLEMENTE = [
      990.0, 20.0, 1,
      "Threonin; drittlimitierende AS; wichtig für Mucin-Produktion (Darmschleimhaut), "
      "Immunsystem, Kollagensynthese. Besonders relevant bei hohem Grasanteil."),
-    ("L-Tryptophan (98%)", "Aminosäure", "lysin_g", "g",
+    ("L-Tryptophan (98%)", "Aminosäure", "tryptophan_g", "g",
      980.0, 5.0, 1,
      "Tryptophan; Serotoninvorstufe; calming-Effekt bei nervösen Pferden (umstritten). "
-     "Hinweis: Keine eigene DB-Spalte → wir erfassen es unter lysin_g als Orientierung. "
+     "Hinweis: Keine eigene Rationsspalte → wird in der Bilanz NICHT mitgerechnet "
+     "(früher fälschlich als Lysin gezählt). "
      "Cave: Einzelne Studien zeigen nur marginale Effekte auf Stressverhalten."),
 
     # ══════════════════════════════════════════════════════
@@ -1496,9 +1500,9 @@ _ALLE_SUPPLEMENTE = [
      "Ratio beachten: Ca:P sollte ≥ 1,5:1 bleiben."),
 
     # ── Phosphor ──
-    ("Monokaliumphosphat (28% P)", "Makromineral", "phosphor_g", "g",
-     280.0, 40.0, 0,
-     "KH₂PO₄; 28% P; gut löslich; selten nötig (Heu meist P-ärmer als Ca, daher häufiger "
+    ("Monokaliumphosphat (22,8% P)", "Makromineral", "phosphor_g", "g",
+     227.6, 40.0, 0,
+     "KH₂PO₄; 22,8% P, 28,7% K (stöchiometrisch); gut löslich; selten nötig (Heu meist P-ärmer als Ca, daher häufiger "
      "Ca supplementiert). Nur bei nachgewiesenem P-Defizit AND normalem Ca-Status einsetzen."),
 
     # ── Natrium ──
@@ -1516,12 +1520,12 @@ _ALLE_SUPPLEMENTE = [
     # ══════════════════════════════════════════════════════
 
     ("Leinöl kalt gepresst (omega-3-reich)", "Fettsäure", "rohfett_g", "g",
-     9000.0, 200.0, 1,
+     999.0, 200.0, 1,
      "Reichste ALA-Quelle (Alpha-Linolensäure = pflanzl. Omega-3); "
      "Anti-inflammatorisch, gut für Fellqualität, Hufhorn, Darmschleimhaut. "
      "30–100 ml/Tag praxisüblich (entspr. 27–90 g Fett). Täglich frisch verwenden."),
     ("Hanföl kalt gepresst (omega-3-/-6-balanced)", "Fettsäure", "rohfett_g", "g",
-     9000.0, 200.0, 1,
+     999.0, 200.0, 1,
      "Günstigstes Omega-3:Omega-6-Verhältnis aller Pflanzenöle (~3:1). "
      "Enthält GLA (Gamma-Linolensäure); entzündungshemmend. Cave: THC-Spuren möglich "
      "(EU-konformes Industriehanf <0,2% THC)."),
@@ -1537,7 +1541,34 @@ def _seed_supplement_katalog(conn: sqlite3.Connection):
 
 def _migrate_supplement_katalog(conn: sqlite3.Connection):
     """Fügt neue Einträge in bestehende DBs ein, ohne vorhandene zu duplizieren."""
+    _korrigiere_supplement_katalog_2026_12(conn)
     _insert_supplemente(conn, _ALLE_SUPPLEMENTE)
+
+
+def _korrigiere_supplement_katalog_2026_12(conn: sqlite3.Connection):
+    """Plausibilitätscheck 12/2026: Katalogfehler in bestehenden DBs korrigieren.
+    Idempotent; vorhandene Einträge werden über den Namen gefunden und mit den
+    Werten aus _ALLE_SUPPLEMENTE überschrieben (Feld, Konzentration, Hinweis)."""
+    # Umbenennung zuerst, damit der Seed keinen Doppeleintrag anlegt
+    alt, neu = "Monokaliumphosphat (28% P)", "Monokaliumphosphat (22,8% P)"
+    if not conn.execute("SELECT 1 FROM supplement_katalog WHERE name=?", (neu,)).fetchone():
+        conn.execute("UPDATE supplement_katalog SET name=? WHERE name=?", (neu, alt))
+    korrigiert = {
+        "Selenomethionin (Reinsubstanz, 99%)",
+        "Natriumselenit (97%, anorganisch)",
+        "Vitamin B2 (Riboflavin 98%)",
+        "L-Tryptophan (98%)",
+        "Monokaliumphosphat (22,8% P)",
+        "Leinöl kalt gepresst (omega-3-reich)",
+        "Hanföl kalt gepresst (omega-3-/-6-balanced)",
+    }
+    for name, _typ, feld, _einh, konz, _maxd, _bev, hinweis in _ALLE_SUPPLEMENTE:
+        if name in korrigiert:
+            conn.execute(
+                "UPDATE supplement_katalog SET naehr_feld=?, konzentration_je_kg=?, "
+                "hinweis=? WHERE name=?",
+                (feld, konz, hinweis, name),
+            )
 
 
 def _insert_supplemente(conn: sqlite3.Connection, eintraege: list):

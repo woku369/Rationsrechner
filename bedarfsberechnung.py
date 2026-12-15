@@ -99,6 +99,15 @@ NUTZUNGSFAKTOR_ENERGIE = {
 }
 
 # Nutzungs-Proteinfaktoren
+# NRC 2007 Rohprotein-Bedarf (g CP/kg KGW) – nur Basis für die Lysinberechnung.
+NRC_CP_G_JE_KG = {
+    "Freizeit":        1.26,
+    "Leichte_Arbeit":  1.398,
+    "Mittlere_Arbeit": 1.536,
+    "Schwere_Arbeit":  1.724,
+}
+LYSIN_ANTEIL_NRC_CP = 0.043   # NRC 2007: Lysin = 4,3 % des CP-Bedarfs
+
 NUTZUNGSFAKTOR_PROTEIN = {
     "Freizeit":        1.10,
     "Leichte_Arbeit":  1.15,
@@ -237,8 +246,11 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
 
     # ----------------------------------------------------------------
     # 3. ROHPROTEIN (g/Tag)
-    # GfE 2014: Erhaltung ~1,26 g nXP/kg KGW → 1.4 g RP/kg KGW (RP-Bedarf
-    # ist NICHT rassespezifisch – nur Energiebedarf wird mit rf skaliert)
+    # HINWEIS Plausibilitätscheck 12/2026: 1,26 g/kg KGW ist der NRC-2007-Wert
+    # für Brutto-Rohprotein (630 g/500 kg), KEIN GfE-nXP-Wert (GfE rechnet mit
+    # praecaecal verdaulichem Protein, ca. 321 g DXP/500 kg). 1,4 g RP/kg KGW
+    # liegt ~11 % über NRC-Erhaltung (Sicherheitszuschlag, Herkunft unbelegt).
+    # RP-Bedarf ist NICHT rassespezifisch – nur Energiebedarf wird mit rf skaliert.
     # ----------------------------------------------------------------
     nf_p = NUTZUNGSFAKTOR_PROTEIN.get(p.nutzung, 1.1)
     b.rp_g = 1.4 * kgw * nf_p
@@ -256,10 +268,14 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     if p.geschlecht == "Hengst":
         b.rp_g *= 1.05
 
-    # Lysin: direkt über KGW (0.043 * RP-Brutto war ~2.5x zu hoch, da GfE-Faktor
-    # sich auf verdauliches Protein nXP bezieht, nicht auf Brutto-RP)
-    b.lysin_g = 0.030 * kgw * nf_p
-    # Methionin analog: robuste KGW-basierte Formel
+    # Lysin: NRC 2007 – Lysinbedarf = 4,3 % des NRC-Rohprotein-Bedarfs (Brutto-CP).
+    # NRC-CP (g/kg KGW): Erhaltung Ø 1,26 (630 g/500 kg), leicht 1,40 (699 g),
+    # mittel 1,536 (768 g), schwer 1,724 (862 g). → 500 kg Erhaltung: 27,1 g Lysin.
+    # (Die frühere Formel 0,030 g/kg KGW = 15 g/500 kg lag rund 45 % zu niedrig.)
+    # [Annahme] Nutzung "Freizeit" = NRC-Erhaltung (Durchschnitt).
+    b.lysin_g = LYSIN_ANTEIL_NRC_CP * NRC_CP_G_JE_KG.get(p.nutzung, 1.26) * kgw
+    # Methionin: weder NRC 2007 noch GfE 2014 nennen einen Bedarf. Der Wert
+    # 0,014 g/kg KGW ist ein ungeprüfter Orientierungswert (kein Bedarfswert).
     b.methionin_g = 0.014 * kgw * nf_p
 
     # K4: Lysin/Methionin-Zuschlag Hengst (nach Basisberechnung anwenden)
@@ -308,12 +324,17 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     # ----------------------------------------------------------------
     b.eisen_mg   = 0.75 * kgw * nf_e      # GfE 2014: 40–50 mg/kg TS × ~1,5 % KM-Aufnahme
                                            # 500 kg Freizeit: 0.75×500×1.0 = 375 mg/Tag
-    b.kupfer_mg  = max(100, 0.12 * kgw)
-    b.zink_mg    = max(400, 0.40 * kgw)
-    b.mangan_mg  = max(400, 0.40 * kgw)
-    b.selen_mg   = max(0.5,  0.0015 * kgw)   # K2: Min 0.5 statt 1.0 – Toxgrenze Kleinpferde
-    b.jod_mg     = max(3.5,  0.003 * kgw)
-    b.kobalt_mg  = max(0.5,  0.0005 * kgw)
+    # Erhaltungsbedarf linear über KGW (NRC 2007, 500 kg ≈ 10 kg TS-Aufnahme):
+    # Cu 10 mg/kg TS → 100 mg; Zn/Mn 40 mg/kg TS → 400 mg; Se 0,1 mg/kg TS → 1,0 mg
+    # (GfE 2014: 1,2 mg/600 kg = 0,002 mg/kg KGW); I 0,35 mg/kg TS → 3,5 mg;
+    # Co 0,05 mg/kg TS → 0,5 mg. Früher feste Mindestwerte (max(100, …) usw.),
+    # die Ponys und Kleinpferde mit 500-kg-Werten versorgt haben.
+    b.kupfer_mg  = 0.20   * kgw
+    b.zink_mg    = 0.80   * kgw
+    b.mangan_mg  = 0.80   * kgw
+    b.selen_mg   = 0.002  * kgw
+    b.jod_mg     = 0.007  * kgw
+    b.kobalt_mg  = 0.001  * kgw
 
     if p.nutzung in ("Mittlere_Arbeit", "Schwere_Arbeit"):
         b.kupfer_mg  *= 1.25
@@ -328,7 +349,14 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     # ----------------------------------------------------------------
     # 6. VITAMINE
     # ----------------------------------------------------------------
-    b.vit_a_ie   = 44 * kgw      # IE/Tag
+    # Vitamin A (NRC 2007): Erhaltung 30 IE/kg KGW (GfE: 18.000 IE/600 kg = 30),
+    # Arbeit 45 IE/kg, Trächtigkeit/Laktation 60 IE/kg. Früher pauschal 44 IE/kg.
+    if p.traechtigkeit > 0 or p.laktation > 0:
+        b.vit_a_ie = 60 * kgw
+    elif p.nutzung in ("Leichte_Arbeit", "Mittlere_Arbeit", "Schwere_Arbeit"):
+        b.vit_a_ie = 45 * kgw
+    else:
+        b.vit_a_ie = 30 * kgw
     b.vit_d_ie   = 6.6 * kgw
     b.vit_e_mg   = 1.0 * kgw
 
@@ -338,7 +366,7 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     if "PSSM2_MIM" in p.diagnosen:
         b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei Myopathie
 
-    b.vit_b1_mg  = 0.030 * kgw
+    b.vit_b1_mg  = 0.06 * kgw   # NRC 2007: Thiamin-Minimum 0,06 mg/kg KGW (Erhaltung)
     # Kein GfE-Mindestbedarf für gesunde Pferde (Darmsynthese);
     # Koeffizient 3.0 × KGW = 1.5 mg/Tag als praxisnahe Vergleichsbasis.
     # Therapeutisch bei Huf-/Hufhorn-Problemen: mind. 20.000 µg = 20 mg/Tag.
