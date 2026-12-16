@@ -159,6 +159,19 @@ class PferdDialog(QDialog):
             "Wird für die rassetypische Gewichtsbewertung verwendet.")
         form.addRow("Stockmaß (optional):", self.stockmass_spin)
 
+        self.bcs_spin = QDoubleSpinBox()
+        self.bcs_spin.setRange(0, 9)
+        self.bcs_spin.setDecimals(1)
+        self.bcs_spin.setSingleStep(0.5)
+        self.bcs_spin.setSpecialValueText("– nicht bewertet –")
+        self.bcs_spin.setValue(self.pferd.get("bcs") or 0.0)
+        self.bcs_spin.setToolTip(
+            "Body Condition Score 1–9 (Henneke), optional.\n"
+            "Ziel lt. Gruber-Tabelle (LfL): 5, ältere Pferde 5–6.\n"
+            "Energie-Korrektur: ±5 % je Punkt außerhalb des Zielbereichs,\n"
+            "max. ±15 % (Praxisannahme – GfE nennt keinen Zahlenfaktor).")
+        form.addRow("BCS (optional):", self.bcs_spin)
+
         self.alter_spin = QDoubleSpinBox()
         self.alter_spin.setRange(0, 40)
         self.alter_spin.setSuffix(" Jahre")
@@ -326,6 +339,7 @@ class PferdDialog(QDialog):
             "name":                 self.name_edit.text().strip(),
             "gewicht_kg":           self.gewicht_spin.value(),
             "stockmass_cm":         self.stockmass_spin.value() or None,
+            "bcs":                  self.bcs_spin.value() or None,
             "alter_jahre":          self.alter_spin.value(),
             "geburtsjahr":          self.geburtsjahr_spin.value() or None,
             "rasse_typ":            self.rasse_combo.currentText(),

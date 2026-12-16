@@ -14,7 +14,7 @@ import database
 from bedarfsberechnung import PferdeParameter, berechne_bedarf
 from rationsrechner import (
     berechne_ration, berechne_differenz,
-    position_aus_db_row, heu_als_position
+    position_aus_db_row, heu_als_position, pcv_xp_je_kg_ts
 )
 from views.optimierungs_view import OptimierungsDialog
 
@@ -892,6 +892,7 @@ class RationsView(QWidget):
             override_nsc_max_pct = p.get("override_nsc_max_pct") or None,
             override_begruendung = p.get("override_begruendung") or None,
             raufutter_min_kg     = p.get("raufutter_min_kg") or None,
+            bcs                  = p.get("bcs") or None,
             weide_typ            = p.get("weide_typ") or "Kein_Weidegang",
             weide_stunden        = p.get("weide_stunden") or 0.0,
         )
@@ -1045,17 +1046,17 @@ class RationsView(QWidget):
                 f"({anteil_txt(b, ist.energie_mj)} der Energiezufuhr)<br>"
                 f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.energie_mj, bedarf.energie_mj)}")
 
-        # ── Rohprotein ──────────────────────────────────────────────
-        if bedarf.rp_g > 0 and ist.rohprotein_g > bedarf.rp_g * 1.35:
-            pct = (ist.rohprotein_g / bedarf.rp_g - 1) * 100
-            bs = beitraege(lambda p, tm: tm * p.rohprotein_pct * 10)
+        # ── Protein (GfE: pcv XP) ───────────────────────────────────
+        if bedarf.pcv_xp_g > 0 and ist.pcv_xp_g > bedarf.pcv_xp_g * 1.35:
+            pct = (ist.pcv_xp_g / bedarf.pcv_xp_g - 1) * 100
+            bs = beitraege(lambda p, tm: tm * pcv_xp_je_kg_ts(p)[0] * 10)
             n, b, ma, mv = bs[0]
             hinweise.append(
-                f"<b>⚠ Rohprotein +{pct:.0f}%</b> "
-                f"({ist.rohprotein_g:.0f} g, Bedarf {bedarf.rp_g:.0f} g/Tag)<br>"
+                f"<b>⚠ pcv XP +{pct:.0f}%</b> "
+                f"({ist.pcv_xp_g:.0f} g, Bedarf {bedarf.pcv_xp_g:.0f} g/Tag, GfE)<br>"
                 f"&nbsp;&nbsp;Hauptverursacher: <i>{n}</i> "
-                f"({anteil_txt(b, ist.rohprotein_g)} der Proteinzufuhr)<br>"
-                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.rohprotein_g, bedarf.rp_g)}")
+                f"({anteil_txt(b, ist.pcv_xp_g)} der Proteinzufuhr)<br>"
+                f"&nbsp;&nbsp;→ {empfehlung(n, b, ma, mv, ist.pcv_xp_g, bedarf.pcv_xp_g)}")
 
         # ── Calcium ─────────────────────────────────────────────────
         if bedarf.calcium_g > 0 and ist.calcium_g > bedarf.calcium_g * 2.0:
@@ -1179,10 +1180,13 @@ class RationsView(QWidget):
         unvollst = set(getattr(ist, "unvollstaendige_felder", []) or [])
         lys_name = "Lysin (unvollst. ≥)" if "lysin_g" in unvollst else "Lysin"
         met_name = "Methionin (unvollst. ≥)" if "methionin_g" in unvollst else "Methionin"
+        pcv_name = ("pcv XP (GfE, geschätzt)" if getattr(ist, "pcv_xp_geschaetzt", None)
+                    else "pcv XP (GfE)")
         kennzahlen = [
             ("Trockenmasse", "kg/Tag",  bedarf.trockenmasse_kg, ist.trockenmasse_kg),
             ("Energie",      "MJ/Tag",  bedarf.energie_mj,      ist.energie_mj),
-            ("Rohprotein",   "g/Tag",   bedarf.rp_g,            ist.rohprotein_g),
+            (pcv_name,       "g/Tag",   bedarf.pcv_xp_g,        ist.pcv_xp_g),
+            ("Rohprotein (NRC, Orient.)", "g/Tag", bedarf.rp_g, ist.rohprotein_g),
             (lys_name,       "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
             (met_name,       "g/Tag",   bedarf.methionin_g,     ist.methionin_g),
             ("Rohfett",      "g/Tag",   None,                   ist.rohfett_g),
@@ -1230,6 +1234,17 @@ class RationsView(QWidget):
                 name_item.setToolTip(
                     "Kein Wert hinterlegt für: " + ohne +
                     ". Der Ist-Wert ist eine Untergrenze, kein gesicherter Mangel.")
+            elif name.startswith("pcv XP"):
+                geschaetzt = getattr(ist, "pcv_xp_geschaetzt", []) or []
+                name_item.setToolTip(
+                    "Praecaecal verdauliches Rohprotein (GfE 2014). "
+                    + ("Aus Rohprotein geschätzt (Gruber-Tabelle, DXP/XP) für: "
+                       + ", ".join(geschaetzt) + "." if geschaetzt
+                       else "Alle Werte aus Futtermittelangaben."))
+            elif name.startswith("Rohprotein (NRC"):
+                name_item.setToolTip(
+                    "Brutto-Rohprotein nach NRC 2007 – nur zur Orientierung. "
+                    "Maßgeblich ist pcv XP (GfE 2014).")
             self.vergleich_tabelle.setItem(row, 0, name_item)
             self.vergleich_tabelle.setItem(row, 1, QTableWidgetItem(einheit))
 

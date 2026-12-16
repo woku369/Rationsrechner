@@ -145,9 +145,70 @@ Ration: 10 kg Heu „Gering“ (5 % Verlust), 2,1 kg Eigenes Basisfutter, 80 g W
 - **Jod:** Die Lücke ist vor allem ein Datenproblem, weil im Heu kein Jod hinterlegt ist und der Leckstein nicht bilanziert wird.
 - **Energie:** Ein Überschuss von +39 % bei stabil sehr gutem Körperzustand spricht dafür, dass Heuaufnahme oder Heuenergie überschätzt sind.
 
-## Offene Entscheidungen
+## Nachtrag 16.12.2026: Umstellung auf GfE 2014
 
-1. Rohproteinbedarf: NRC-CP (630 g/500 kg) oder den bisherigen Wert (1,4 g/kg) beibehalten? (H7)
-2. Mineralstoffbasis NRC oder GfE, und sollen die NRC-Zuschläge für Arbeit übernommen werden? (M5)
-3. Energie-Erhaltung auf GfE 0,509 absenken? Sollen die Rassenfaktoren bleiben? (M6)
-4. Diagnose „Hufrehe“ bei Norbert in der App eintragen und die Ration in der DB aktualisieren.
+Entscheidung Wolfgang (16.12.): Alle Bedarfswerte nach GfE 2014. NRC 2007 bleibt nur als Fallback, wo GfE keinen Wert nennt. Damit sind die offenen Punkte H7, M5 und M6 entschieden und umgesetzt.
+
+**Quellen**
+- LWK NRW, „Empfehlungen Pferdefütterung“ (nach GfE 2014): Tabellen für 100–800 kg mit pcv XP, Ca, P, Mg, Na, K, Cl, Fe, Cu, Zn, Mn, Se, J und den Vitaminen A, D, E, B1.
+- AK Pferd (nach GfE 2014 bzw. Kienzle et al. 2010): ME-Erhaltung je Rassengruppe und Haltungszuschläge.
+- Gruber-Tabelle Pferd (LfL), Tab. 9, 18, 20, 22 und 27 sowie die Nährstofftabellen 8.5.
+
+**Was gilt jetzt**
+
+| Bereich | Neu | Quelle |
+|---|---|---|
+| Energie Erhaltung | f × KM^0,75 MJ ME: Warmblut 0,52, Engl. Vollblut 0,64, Pony 0,40, sonstige Rassen 0,45 | GfE 2014. Für „Sonstige“ nennt die GfE 0,40–0,50; 0,45 ist die Mitte [Annahme]. Gruber Tab. 9 (800 kg, sonstige Rassen) ergibt ≈ 0,446. |
+| Energie Nutzung | Freizeit ×1,10 (Haltungszuschlag Auslauf ca. 10 %); Arbeit ×1,25 / 1,50 / 1,85 | AK Pferd nach GfE; Gruber Tab. 9 (1,23 / 1,48 / 1,86) |
+| Energie BCS | ±5 % je BCS-Punkt außerhalb des Zielbereichs, max. ±15 %. Ziel 5, Senioren 5–6. | Zielbereich lt. Gruber S. 45/46. **Der Faktor ist eine Praxisannahme**, GfE und Gruber nennen keine Zahl. Das Feld ist optional; ohne Eingabe erfolgt keine Korrektur. |
+| Protein | pcv XP lt. GfE-Tabelle (500 kg: 315 g); Arbeit ×1,10 / 1,23 / 1,48 | GfE 2014; Arbeitsverhältnis aus Gruber Tab. 9 (DXP) |
+| pcv XP der Futtermittel | Neues Feld (% i. TS). Ist es leer, wird geschätzt: Raufutter DXP = 0,837 × XP − 26,1 g/kg TS, alle anderen 0,72 × XP. Die Anzeige trägt den Hinweis „geschätzt“. | Regression über 13 Wiesenheu-Zeilen der Gruber-Tabelle (r = 0,997); 0,72 = Gruber „Kraftfutter Reitpferd“ 96/133. [Annahme] Gruber-DXP ≈ GfE-pcv XP. |
+| Rohprotein (XP) | Nur noch zur Orientierung, nach NRC (630 g/500 kg) | NRC 2007 |
+| Lysin | unverändert, Fallback NRC (4,3 % des NRC-CP) | GfE nennt keinen Wert |
+| Mineralstoffe | GfE-Tabelle, gleich für alle Arbeitsstufen; Na bei mittlerer und schwerer Arbeit ×2 / ×3 | Gruber Tab. 18. Der Na-Zuschlag bleibt [Annahme], weil die GfE nur „höher“ ohne Zahl angibt. |
+| Spurenelemente | GfE-Tabelle, gleich für Erhaltung und Arbeit; Co 0,5 mg/600 kg über KM^0,75 | Gruber Tab. 20 |
+| Vitamine | A, D, E, B1 nach GfE-Tabelle; Vit E und B1 bei Arbeit ×2; Vit A bei Trächtigkeit/Laktation 60 IE/kg (NRC-Fallback) | GfE/LWK-Fußnoten; Gruber Tab. 22 |
+
+Nicht aus GfE belegt und unverändert übernommen sind die Zuschläge für Senioren, Jungpferde, Trächtigkeit, Laktation und Hengste. Das betrifft Energie, Protein, Ca und P.
+
+**Abweichung alt (Stand PR 1, 15.12.) zu neu (GfE) je Pferd**
+
+| Pferd | Energie MJ | pcv XP g | Ca g | Na g | Cu mg | Se mg | Jod mg | Vit A IE | Vit E mg |
+|---|---|---|---|---|---|---|---|---|---|
+| Norbert (500 kg, 26 J., Freizeit) | 58,6 → 52,3 (−11 %) | – → 362 | 20,0 → 17,4 | 10,0 → 2,9 | 100 → 105 | 1,00 → 1,05 | 3,5 → 1,6 | 15.000 → 16.000 | 600 → 636 |
+| Uschi (550 kg, 21 J., Freizeit) | 62,9 → 56,2 (−11 %) | – → 391 | 22,0 → 18,7 | 11,0 → 3,1 | 110 → 113 | 1,10 → 1,13 | 3,9 → 1,7 | 16.500 → 17.000 | 660 → 684 |
+| Bertram (600 kg, mittlere Arbeit) | 91,6 → 81,8 (−11 %) | – → 449 | 31,2 → 19,9 | 24,0 → 6,6 | 150 → 120 | 1,20 → 1,20 | 4,2 → 1,8 | 27.000 → 18.000 | 1.200 → 1.220 |
+| Seppi (550 kg, leichte Arbeit) | 71,5 → 63,9 (−11 %) | – → 373 | 22,0 → 18,7 | 11,0 → 3,1 | 110 → 113 | 1,10 → 1,13 | 3,9 → 1,7 | 24.750 → 17.000 | 550 → 1.140 |
+
+**Was die Tabelle zeigt**
+- **Energie:** Die −11 % bei den Quarter Horses entstehen durch die GfE-Gruppe „sonstige Rassen“ (0,45 statt 0,53 × 0,95).
+- **Mineralstoffe:** Die GfE-Werte liegen deutlich unter den bisherigen NRC-Werten, am stärksten bei Na, K und Jod. Bei Arbeit entfallen die NRC-Zuschläge für Ca, P und Mg; bei Bertram sinkt Ca deshalb um 36 %.
+- **Vitamin E und B1:** Bei Arbeit gilt jetzt die GfE-Verdopplung, deshalb steigen die Werte bei Seppi deutlich.
+
+**Norbert, IST gegen neuen Bedarf** (10 kg Heu „Gering“, 5 % Verlust, 2,1 kg Basisfutter, 80 g Bodyguard)
+
+| Nährstoff | Bedarf | IST | Abweichung |
+|---|---|---|---|
+| Energie | 52,3 MJ | 81,6 MJ | +56 % |
+| pcv XP | 362 g | 525 g (geschätzt) | +45 % |
+| Selen | 1,05 mg | 0,70 mg | −33 % |
+| Kupfer | 105 mg | 93 mg | −12 % |
+| Jod | 1,6 mg | 0,2 mg | −87 % (Heu-Jod nicht hinterlegt) |
+| Natrium | 2,9 g | 6,6 g | +126 % (ohne Leckstein) |
+
+[Schlussfolgerung]
+- **Energie:** Der Überschuss ist mit GfE noch größer. Die Heuqualität „Gering“ ist in der App mit 7,0–8,0 MJ ME/kg TS bei 7–9 % XP hinterlegt. Die Gruber-Tabelle nennt für Wiesenheu mit 8–10 % XP aber nur 6,6–7,2 MJ. Der Heuwert der App ist also wahrscheinlich zu hoch (Befund **M10**, Datenkorrektur offen).
+- **Selen und Kupfer:** Die Empfehlung, den Bodyguard auf 100 g zu erhöhen, bleibt bestehen.
+
+**Weitere Daten-Befunde**
+- Uschi hat in der DB die Diagnose „MIM“ eingetragen. Die App erkennt nur „PSSM2_MIM“, deshalb sind die Myopathie-Zuschläge (Vit E ≥ 2.000 mg, Se ×1,5) bei ihr nicht aktiv.
+- `export_module.py` (Word/PDF-Export) zeigt weiterhin Rohprotein statt pcv XP (offen).
+
+## Offene Punkte
+
+1. ~~RP, Mineralstoffe, Energie~~: am 16.12. zugunsten von GfE 2014 entschieden und umgesetzt.
+2. Daten in der App:
+   - Norbert: Diagnose „Hufrehe“ eintragen, BCS eintragen, die Ration aktualisieren.
+   - Uschi: „MIM“ durch „PSSM2 / Myopathie“ ersetzen.
+3. Energiewerte der Heuqualitäten an die Gruber-Tabelle anpassen (M10).
+4. Für eigene Futtermittel pcv XP eintragen, wo der Hersteller oder eine Analyse einen Wert liefert.

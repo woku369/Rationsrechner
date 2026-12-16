@@ -670,7 +670,7 @@ class OptimierungsDialog(QDialog):
         lines = []
         pairs = [
             ("Energie", erg.energie_mj,   bed.energie_mj,   "MJ"),
-            ("RP",      erg.rohprotein_g, bed.rp_g,         "g"),
+            ("pcv XP",  erg.pcv_xp_g,     bed.pcv_xp_g,     "g"),
             ("Lysin",   erg.lysin_g,      bed.lysin_g,       "g"),
             ("Kupfer",  erg.kupfer_mg,    bed.kupfer_mg,    "mg"),
             ("Zink",    erg.zink_mg,      bed.zink_mg,      "mg"),

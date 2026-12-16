@@ -49,7 +49,8 @@ def test_energie_laktation_zuschlag():
 def test_rp_freizeit_500kg():
     b = berechne_bedarf(make_pferd())
     # GfE-Korridor: 700–850 g/Tag bei 500 kg Erhaltung
-    assert 700 <= b.rp_g <= 900
+    assert b.pcv_xp_g == pytest.approx(315)   # GfE 2014
+    assert b.rp_g == pytest.approx(630)       # NRC-Orientierung
 
 
 def test_rp_senior_hoeher():

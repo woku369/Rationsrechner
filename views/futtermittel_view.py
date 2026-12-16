@@ -125,6 +125,7 @@ class FuttermittelDialog(QDialog):
         felder_haupt = [
             ("energie_mj_me",  "Energie (MJ ME/kg TS)",  0, 999_999, "MJ", 2, get("energie_mj_me")),
             ("rohprotein_pct", "Rohprotein (%)",          0, 999_999, "%",  2, get("rohprotein_pct")),
+            ("pcv_xp_pct",     "pcv XP (%, GfE, optional)", 0, 999_999, "%", 2, get("pcv_xp_pct")),
             ("lysin_g",        "Lysin (g/kg TS)",         0, 999_999, "g",  3, get("lysin_g")),
             ("methionin_g",    "Methionin (g/kg TS)",     0, 999_999, "g",  3, get("methionin_g")),
             ("rohfett_pct",    "Rohfett (%)",             0, 999_999, "%",  2, get("rohfett_pct")),
@@ -236,7 +237,7 @@ class FuttermittelDialog(QDialog):
         # kg Frischmasse und müssen auf kg TS umgerechnet werden.
         ts_felder = {
             "energie_mj_me",
-            "rohprotein_pct", "rohfett_pct", "rohfaser_pct",
+            "rohprotein_pct", "pcv_xp_pct", "rohfett_pct", "rohfaser_pct",
             "staerke_pct", "zucker_pct",
             "calcium_g", "phosphor_g", "magnesium_g", "natrium_g", "kalium_g",
             "lysin_g", "methionin_g",

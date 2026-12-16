@@ -55,11 +55,17 @@ def init_db():
             ("override_energie_mj",  "REAL"),
             ("override_begruendung", "TEXT"),
             ("raufutter_min_kg",     "REAL"),
+            ("bcs",                  "REAL"),   # Body Condition Score 1–9 (12/2026)
         ]:
             try:
                 conn.execute(f"ALTER TABLE pferde ADD COLUMN {col} {typ}")
             except Exception:
                 pass
+        # Migration: futtermittel — pcv XP (GfE 2014), % i. TS, optional (12/2026)
+        try:
+            conn.execute("ALTER TABLE futtermittel ADD COLUMN pcv_xp_pct REAL")
+        except Exception:
+            pass
         # Migration: rationen — Verlust und Mahlzeiten
         for col, typ in [
             ("heu_mahlzeiten",  "INTEGER DEFAULT 2"),
@@ -211,13 +217,13 @@ NAEHR_FELDER = [
     "calcium_g", "phosphor_g", "magnesium_g", "natrium_g", "kalium_g",
     "eisen_mg", "kupfer_mg", "zink_mg", "mangan_mg", "selen_mg",
     "jod_mg", "kobalt_mg", "vit_a_ie", "vit_d_ie", "vit_e_mg",
-    "vit_b1_mg", "biotin_mcg",
+    "vit_b1_mg", "biotin_mcg", "pcv_xp_pct",
 ]
 
 
 # Felder, die in einer Mischung nur berechnet werden, wenn ALLE Komponenten
 # einen Wert haben. Sonst wird ein Teilwert als scheinbarer Mangel angezeigt.
-MISCH_FELDER_NUR_VOLLSTAENDIG = ("lysin_g", "methionin_g")
+MISCH_FELDER_NUR_VOLLSTAENDIG = ("lysin_g", "methionin_g", "pcv_xp_pct")
 
 
 def berechne_misch_naehrstoffe(komponenten: list) -> dict:

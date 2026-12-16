@@ -36,35 +36,76 @@ def test_lysin_nrc_arbeit_steigt():
     assert schwer == pytest.approx(37.07, abs=0.1)   # NRC 37,1 g
 
 
-def test_spurenelemente_500kg_nrc():
+def test_spurenelemente_500kg_gfe():
+    # GfE 2014 (Tabelle LWK NRW), 500 kg
     b = berechne_bedarf(pferd())
-    assert b.kupfer_mg == pytest.approx(100)
-    assert b.zink_mg == pytest.approx(400)
-    assert b.mangan_mg == pytest.approx(400)
-    assert b.selen_mg == pytest.approx(1.0)      # NRC 0,1 mg/kg TS × 10 kg
-    assert b.jod_mg == pytest.approx(3.5)
-    assert b.kobalt_mg == pytest.approx(0.5)
+    assert b.kupfer_mg == pytest.approx(105)
+    assert b.zink_mg == pytest.approx(425)
+    assert b.mangan_mg == pytest.approx(425)
+    assert b.eisen_mg == pytest.approx(425)
+    assert b.selen_mg == pytest.approx(1.05)
+    assert b.jod_mg == pytest.approx(1.6)
 
 
-def test_spurenelemente_skalieren_mit_gewicht():
+def test_spurenelemente_interpoliert_und_skaliert():
     pony = berechne_bedarf(pferd(gewicht_kg=250, rasse_typ="Pony"))
-    assert pony.kupfer_mg == pytest.approx(50)
-    assert pony.zink_mg == pytest.approx(200)
-    assert pony.selen_mg == pytest.approx(0.5)
+    assert pony.kupfer_mg == pytest.approx(62.5)     # zwischen 55 und 70
+    assert pony.selen_mg == pytest.approx(0.625)
+    gross = berechne_bedarf(pferd(gewicht_kg=900))
+    assert gross.kupfer_mg == pytest.approx(150 * (900 / 800) ** 0.75)
 
 
 def test_selen_gfe_600kg():
     assert berechne_bedarf(pferd(gewicht_kg=600)).selen_mg == pytest.approx(1.2)
 
 
-def test_vitamin_a_nrc_stufen():
-    assert berechne_bedarf(pferd()).vit_a_ie == pytest.approx(15000)
-    assert berechne_bedarf(pferd(nutzung="Mittlere_Arbeit")).vit_a_ie == pytest.approx(22500)
+def test_vitamine_gfe():
+    b = berechne_bedarf(pferd())
+    assert b.vit_a_ie == pytest.approx(16000)
+    assert b.vit_d_ie == pytest.approx(3200)
+    assert b.vit_e_mg == pytest.approx(530)
+    assert b.vit_b1_mg == pytest.approx(30)
+    arbeit = berechne_bedarf(pferd(nutzung="Mittlere_Arbeit"))
+    assert arbeit.vit_e_mg == pytest.approx(1060)
+    assert arbeit.vit_a_ie == pytest.approx(16000)        # GfE: kein Arbeitszuschlag
+    # Trächtigkeit: NRC-Fallback 60 IE/kg
     assert berechne_bedarf(pferd(traechtigkeit=9)).vit_a_ie == pytest.approx(30000)
 
 
-def test_thiamin_nrc_minimum():
-    assert berechne_bedarf(pferd()).vit_b1_mg == pytest.approx(30.0)
+def test_mineralstoffe_gfe_500kg():
+    b = berechne_bedarf(pferd())
+    assert (b.calcium_g, b.phosphor_g, b.magnesium_g, b.natrium_g, b.kalium_g) == \
+        pytest.approx((17.4, 12.0, 5.6, 2.9, 14.7))
+    leicht = berechne_bedarf(pferd(nutzung="Leichte_Arbeit"))
+    assert leicht.calcium_g == pytest.approx(17.4)        # Gruber Tab. 18
+
+
+def test_pcv_xp_gfe():
+    assert berechne_bedarf(pferd()).pcv_xp_g == pytest.approx(315)
+    assert berechne_bedarf(pferd(nutzung="Mittlere_Arbeit")).pcv_xp_g == \
+        pytest.approx(315 * 395 / 321)
+    assert berechne_bedarf(pferd()).rp_g == pytest.approx(630)   # NRC-Orientierung
+
+
+def test_energie_gfe_rassengruppen():
+    # Freizeit = Erhaltung × 1,10 (Haltungszuschlag)
+    wb = berechne_bedarf(pferd()).energie_mj
+    assert wb == pytest.approx(0.52 * 500 ** 0.75 * 1.10)
+    qh = berechne_bedarf(pferd(rasse_typ="Quarter Horse")).energie_mj
+    assert qh == pytest.approx(0.45 * 500 ** 0.75 * 1.10)
+    pony = berechne_bedarf(pferd(gewicht_kg=300, rasse_typ="Shetland Pony")).energie_mj
+    assert pony == pytest.approx(0.40 * 300 ** 0.75 * 1.10)
+
+
+def test_bcs_korrektur():
+    basis = berechne_bedarf(pferd()).energie_mj
+    assert berechne_bedarf(pferd(bcs=5)).energie_mj == pytest.approx(basis)
+    assert berechne_bedarf(pferd(bcs=7)).energie_mj == pytest.approx(basis * 0.90)
+    assert berechne_bedarf(pferd(bcs=9)).energie_mj == pytest.approx(basis * 0.85)
+    assert berechne_bedarf(pferd(bcs=3)).energie_mj == pytest.approx(basis * 1.10)
+    senior = dict(alter_jahre=25)
+    s_basis = berechne_bedarf(pferd(**senior)).energie_mj
+    assert berechne_bedarf(pferd(bcs=6, **senior)).energie_mj == pytest.approx(s_basis)
 
 
 # ── Optimierung ────────────────────────────────────────────────────────────
@@ -166,3 +207,42 @@ def test_katalog_migration_bestehende_db(tmp_path, monkeypatch):
                       "name='Vitamin A (Beta-Carotin, 10% Pulver)'").fetchone()[0]
     assert bc == pytest.approx(40_000_000)
     conn.close()
+
+
+# ── pcv XP (GfE 2014) ──────────────────────────────────────────────────────
+from rationsrechner import (RationsPosition, berechne_ration, pcv_xp_aus_xp,
+                            position_aus_db_row, heu_als_position)
+
+
+def test_pcv_schaetzung_heu_gruber():
+    # Gruber Wiesenheu 1. Schnitt Rispenspreizen: XP 115 → DXP 71 g/kg TS
+    assert pcv_xp_aus_xp(11.5, raufutter=True) * 10 == pytest.approx(71, abs=3)
+    # 2. Schnitt Schossen: XP 155 → DXP 102
+    assert pcv_xp_aus_xp(15.5, raufutter=True) * 10 == pytest.approx(102, abs=3)
+
+
+def test_pcv_schaetzung_kraftfutter():
+    assert pcv_xp_aus_xp(13.3, raufutter=False) * 10 == pytest.approx(96, abs=0.5)
+
+
+def test_pcv_herstellerwert_hat_vorrang():
+    row = {"id": 1, "name": "Mit pcv", "kategorie": "Kraftfutter",
+           "wassergehalt_pct": 12.0, "rohprotein_pct": 12.0, "pcv_xp_pct": 9.0,
+           "lysin_g": 5.0, "methionin_g": 2.0}
+    erg = berechne_ration([position_aus_db_row(row, 1.0)])
+    assert erg.pcv_xp_g == pytest.approx(0.88 * 90)
+    assert erg.pcv_xp_geschaetzt == []
+
+
+def test_pcv_heu_wird_als_geschaetzt_markiert():
+    heu = {"id": 1, "bezeichnung": "T", "energie_min": 7.0, "energie_max": 8.0,
+           "rp_min_pct": 9.0, "rp_max_pct": 11.0, "zucker_staerke_max_pct": 10.0}
+    erg = berechne_ration([heu_als_position(heu, 10.0)])
+    assert erg.pcv_xp_geschaetzt and erg.pcv_xp_g > 0
+
+
+def test_misch_pcv_nur_bei_vollstaendigen_werten():
+    a = {"wassergehalt_pct": 12.0, "pcv_xp_pct": 9.0}
+    b = {"wassergehalt_pct": 12.0, "pcv_xp_pct": None}
+    assert database.berechne_misch_naehrstoffe([(a, 1), (b, 1)])["pcv_xp_pct"] is None
+    assert database.berechne_misch_naehrstoffe([(a, 1), (a, 1)])["pcv_xp_pct"] == pytest.approx(9.0)

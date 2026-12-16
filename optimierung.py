@@ -28,7 +28,7 @@ from bedarfsberechnung import Bedarfswerte
 NAEHRSTOFFE = [
     # (ist_feld,       bedarf_feld,    anzeige,          einheit, defizit_ab_pct, max_ueberschuss_pct)
     ("energie_mj",    "energie_mj",   "Energie",         "MJ",     5,  30),
-    ("rohprotein_g",  "rp_g",         "Rohprotein",      "g",      5,  50),
+    ("pcv_xp_g",      "pcv_xp_g",     "pcv XP (GfE)",    "g",      5,  50),
     ("lysin_g",       "lysin_g",      "Lysin",           "g",      5,  80),
     ("methionin_g",   "methionin_g",  "Methionin",       "g",      5,  80),
     ("calcium_g",     "calcium_g",    "Calcium",         "g",      5,  80),
@@ -298,19 +298,19 @@ def generiere_vorschlaege(
                             f"Heu auf ca. {ziel_heu:.1f} kg/Tag erhöhen oder Kraftfutter ergänzen.",
             ))
 
-    # Rohprotein-Überversorgung
-    rp_ist = getattr(ist, "rohprotein_g", 0.0) or 0.0
-    rp_bed = getattr(bedarf, "rp_g", 0.0) or 0.0
+    # Protein-Überversorgung (GfE: pcv XP)
+    rp_ist = getattr(ist, "pcv_xp_g", 0.0) or 0.0
+    rp_bed = getattr(bedarf, "pcv_xp_g", 0.0) or 0.0
     if rp_bed > 0:
         rp_pct = (rp_ist - rp_bed) / rp_bed * 100
         if rp_pct > 50:
             anpassungen.append(FutteranpassungVorschlag(
                 typ="KraftfutterReduzieren",
-                naehr_anzeige="Rohprotein",
+                naehr_anzeige="pcv XP",
                 aktuell_kg=0.0,
                 vorgeschlagen_kg=0.0,
                 aenderung_kg=0.0,
-                begruendung=f"Rohprotein-Überversorgung {rp_pct:+.0f}%. "
+                begruendung=f"Protein-Überversorgung (pcv XP, GfE) {rp_pct:+.0f}%. "
                             f"Auf proteinärmere Kraftfuttermittel oder geringere Mengen wechseln.",
             ))
 
