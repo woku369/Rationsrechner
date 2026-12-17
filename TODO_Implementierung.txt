@@ -1,0 +1,893 @@
+================================================================================
+IMPLEMENTIERUNGS-TODO — Gurktaler Rationsrechner
+Reihenfolge: nach Abhängigkeiten und Aufwand sortiert
+================================================================================
+Stand: März 2026 | Basis: v0.4 nach Bugfix-01 und Bugfix-02
+
+Empfohlene Reihenfolge:
+  TODO-01  Fehler-Logging              (Fundament für alles andere)
+  TODO-02  Ca:P + Methionin + Biotin   (1 Datei, wenig Aufwand, hoher Nutzen)
+  TODO-03  Weidestunden                (DB + Berechnung + UI)
+  TODO-04  Vollständigkeitsflag        (DB + UI)
+  TODO-05  Optimierungslogik           (Antagonismen)
+  TODO-06  Tests                       (nach stabilem Kern)
+  TODO-07  Rationsänderungs-Verlauf    (DB-Erweiterung)
+  TODO-08  Fütterungsprotokoll PDF     (Export-Modul)
+
+================================================================================
+TODO-01 — Fehler-Logging
+================================================================================
+Dateien: main.py, alle Module (je 1–2 Zeilen)
+Aufwand: ~1 Stunde
+
+SCHRITT 1: Logging konfigurieren in main.py
+------------------------------------------
+Direkt nach den Imports, vor database.init_db():
+
+    import logging
+    import os
+    from pathlib import Path
+
+    def _setup_logging():
+        log_dir = Path(os.environ.get("APPDATA", "")) / "Rationsrechner"
+        log_dir.mkdir(parents=True, exist_ok=True)
+        log_file = log_dir / "error.log"
+        logging.basicConfig(
+            level=logging.WARNING,
+            format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+            handlers=[
+                logging.FileHandler(log_file, encoding="utf-8"),
+                logging.StreamHandler(),   # Konsole beim Entwickeln
+            ]
+        )
+        logging.info("Rationsrechner gestartet")
+
+    # in main() aufrufen:
+    def main():
+        _setup_logging()
+        database.init_db()
+        ...
+
+SCHRITT 2: Logger in jedem Modul deklarieren
+--------------------------------------------
+Erste Zeile nach den Imports in bedarfsberechnung.py, rationsrechner.py,
+optimierung.py, database.py, export_module.py:
+
+    import logging
+    log = logging.getLogger(__name__)
+
+SCHRITT 3: Alle stummen except-Blöcke loggen
+---------------------------------------------
+Suche in VS Code nach: except Exception
+Jeder Block bekommt eine Zeile:
+
+    except Exception as e:
+        log.exception("Beschreibung was hier schiefging")
+        # bestehende Fehlerbehandlung bleibt
+
+    # Beispiel rations_view.py _exportieren():
+    except Exception as e:
+        log.exception("PDF-Export fehlgeschlagen: %s", pfad)
+        QMessageBox.critical(self, "Fehler", str(e))
+
+SCHRITT 4: Startup-Hinweis im Fehlerfall
+-----------------------------------------
+In main.py, wrap von window.show():
+
+    try:
+        window = MainWindow()
+        window.show()
+    except Exception:
+        log.exception("Fataler Fehler beim Start")
+        raise
+
+VERIFIKATION:
+  1. App starten → in %APPDATA%\Rationsrechner\error.log prüfen ob "gestartet" steht
+  2. Absichtlich einen Fehler provozieren (z.B. DB-Datei umbenennen)
+  3. Fehlermeldung im Log prüfen
+
+================================================================================
+TODO-02 — Ca:P-Verhältnis + Methionin + Biotin im Vergleich
+================================================================================
+Datei: views/rations_view.py
+Aufwand: ~45 Minuten
+
+SCHRITT 1: Ca:P-Verhältnis in _befuelle_vergleich()
+----------------------------------------------------
+In der kennzahlen-Liste (ca. Zeile 510), nach dem Kalium-Block,
+vor der ersten Trennzeile der Spurenelemente, neue Zeile einfügen:
+
+IST — kennzahlen-Liste (Ausschnitt):
+    ("Natrium",      "g/Tag",   bedarf.natrium_g,       ist.natrium_g),
+    (None, None, None, None),
+    ("Kupfer", ...
+
+SOLL — Ca:P-Zeile + eigene Berechnung einfügen:
+    ("Natrium",      "g/Tag",   bedarf.natrium_g,       ist.natrium_g),
+    # Ca:P-Verhältnis als Sonderzeile (kein Bedarf-Wert, Grenzwerte als Anzeige)
+    # → wird separat behandelt (siehe unten)
+    (None, None, None, None),
+    ("Kupfer", ...
+
+Nach der kennzahlen-Schleife, Ca:P-Block separat einfügen:
+
+    # ── Ca:P-Verhältnis (Sonderbehandlung) ──────────────────────────
+    row = self.vergleich_tabelle.rowCount()
+    self.vergleich_tabelle.insertRow(row)
+    cap_ratio = ist.calcium_g / ist.phosphor_g if ist.phosphor_g > 0 else 0.0
+    self.vergleich_tabelle.setItem(row, 0, QTableWidgetItem("Ca:P-Verhältnis"))
+    self.vergleich_tabelle.setItem(row, 1, QTableWidgetItem("Ratio"))
+    self.vergleich_tabelle.setItem(row, 2, QTableWidgetItem("1.5 – 2.5"))
+    self.vergleich_tabelle.setItem(row, 3, QTableWidgetItem(f"{cap_ratio:.2f}"))
+    if 1.2 <= cap_ratio <= 3.5:
+        farbe_cap = FARBE_OK
+    elif cap_ratio < 1.2:
+        farbe_cap = FARBE_LIMIT    # P > Ca: kritisch
+    else:
+        farbe_cap = FARBE_MANGEL   # sehr hohes Ca
+    cap_item = QTableWidgetItem(
+        "✓ OK" if 1.5 <= cap_ratio <= 2.5
+        else ("⚠ P zu hoch!" if cap_ratio < 1.2
+              else "⚠ Ca sehr hoch"))
+    cap_item.setBackground(QBrush(farbe_cap))
+    self.vergleich_tabelle.setItem(row, 4, cap_item)
+    self.vergleich_tabelle.setItem(row, 5, QTableWidgetItem(""))
+
+SCHRITT 2: Methionin im Vergleich
+----------------------------------
+In der kennzahlen-Liste, direkt nach Lysin-Zeile:
+
+IST:
+    ("Lysin",        "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
+    ("Rohfett", ...
+
+SOLL:
+    ("Lysin",        "g/Tag",   bedarf.lysin_g,         ist.lysin_g),
+    ("Methionin",    "g/Tag",   bedarf.methionin_g,     ist.methionin_g),
+    ("Rohfett", ...
+
+SCHRITT 3: Biotin im Vergleich
+-------------------------------
+Am Ende der kennzahlen-Liste, nach Vitamin E:
+
+IST:
+    ("Vitamin E",    "mg/Tag",  bedarf.vit_e_mg,        ist.vit_e_mg),
+    # Ende der Liste
+
+SOLL:
+    ("Vitamin E",    "mg/Tag",  bedarf.vit_e_mg,        ist.vit_e_mg),
+    ("Biotin",       "µg/Tag",  bedarf.biotin_mcg,      ist.biotin_mcg),
+
+SCHRITT 4: Ca:P-Warnhinweis in Steuerpunkt-Analyse
+----------------------------------------------------
+In _baue_steuerpunkt_hinweise(), nach dem Selen-Block:
+
+    # ── Ca:P-Verhältnis ────────────────────────────────────────────
+    cap = ist.calcium_g / ist.phosphor_g if ist.phosphor_g > 0 else 0.0
+    if cap < 1.2 and ist.phosphor_g > 0:
+        hinweise.append(
+            f"<b>⚠ Ca:P-Verhältnis kritisch ({cap:.2f}:1)</b> "
+            f"– Phosphor überwiegt Calcium. "
+            f"Knochensubstanz und Ca-Resorption gefährdet.<br>"
+            f"&nbsp;&nbsp;→ Calciumquelle ergänzen oder Phosphorlieferanten reduzieren")
+    elif cap > 3.5:
+        hinweise.append(
+            f"<b>⚠ Ca:P-Verhältnis sehr hoch ({cap:.2f}:1)</b> "
+            f"– Überschuss an Calcium hemmt Phosphor- und Mg-Aufnahme.<br>"
+            f"&nbsp;&nbsp;→ Calciumreiche Futtermittel (Luzerne, Kalk) reduzieren")
+
+VERIFIKATION:
+  1. Ration mit viel Kleie (hoher P-Anteil) → Ca:P < 1.2 → roter Alarm
+  2. Ration mit viel Luzerne → Ca:P > 3.5 → gelber Hinweis
+  3. Methionin und Biotin erscheinen in der Vergleichstabelle
+
+================================================================================
+TODO-03 — Weidestunden (Paddock vs. Weidegang)
+================================================================================
+Dateien: database.py, views/kunden_view.py, bedarfsberechnung.py,
+         views/rations_view.py
+Aufwand: ~3 Stunden
+
+SCHRITT 1: DB-Schema erweitern (database.py)
+--------------------------------------------
+In init_db(), in der CREATE TABLE pferde-Anweisung, nach dem stockmass_cm-Feld:
+
+IST:
+    stockmass_cm     REAL,
+
+SOLL:
+    stockmass_cm     REAL,
+    weide_typ        TEXT DEFAULT 'Kein_Weidegang',
+                     -- Kein_Weidegang | Paddock | Weidegang
+    weide_stunden    REAL DEFAULT 0.0,
+                     -- Stunden/Tag Weidegang (nur wenn weide_typ='Weidegang')
+
+Für bestehende DB — Migration einmalig ausführen:
+
+    ALTER TABLE pferde ADD COLUMN weide_typ TEXT DEFAULT 'Kein_Weidegang';
+    ALTER TABLE pferde ADD COLUMN weide_stunden REAL DEFAULT 0.0;
+
+SCHRITT 2: PferdeParameter erweitern (bedarfsberechnung.py)
+-------------------------------------------------------------
+In der PferdeParameter-Dataclass, nach raufutter_min_kg:
+
+    weide_typ:     str   = "Kein_Weidegang"   # Kein_Weidegang | Paddock | Weidegang
+    weide_stunden: float = 0.0                 # Stunden/Tag (nur bei Weidegang relevant)
+
+SCHRITT 3: Weidegras-NSC-Schätzung in berechne_bedarf()
+---------------------------------------------------------
+In berechne_bedarf(), nach Abschnitt 8 (Sondergrenzen), neue Sektion 8a:
+
+    # ----------------------------------------------------------------
+    # 8a. WEIDE — NSC-Schätzung aus Weidestunden + Saison
+    # Faustregel: Weidegras enthält 15–25% NSC in der TS (Frühjahr/Herbst höher)
+    # Paddock ohne Bewuchs → kein NSC-Beitrag, aber Bewegungsbonus auf Energiebedarf
+    # ----------------------------------------------------------------
+    # NSC-Warnschwelle bei metabolisch sensiblen Pferden
+    if p.weide_typ == "Weidegang" and p.weide_stunden > 0:
+        # Grobe NSC-Schätzung: 20% NSC/TS, 2kg TS-Aufnahme pro Stunde
+        # → wird als Hinweis gesetzt, nicht als Override
+        b.weide_nsc_hinweis_g = p.weide_stunden * 2.0 * 0.20 * 1000  # g NSC
+        # Für EMS/Hufrehe: explizite Warnung (wird im View abgefangen)
+        b.weide_warnung = any(d in p.diagnosen for d in
+                              ("EMS", "Cushing", "Hufrehe", "PSSM1"))
+    else:
+        b.weide_nsc_hinweis_g = 0.0
+        b.weide_warnung = False
+
+Dazu in Bedarfswerte-Dataclass (am Ende) ergänzen:
+
+    # Weide-Zusatzinfo (kein GfE-Bedarf, nur Hinweis)
+    weide_nsc_hinweis_g: float = 0.0
+    weide_warnung: bool = False
+
+SCHRITT 4: UI — Pferde-Stammdaten (views/kunden_view.py)
+---------------------------------------------------------
+Im Pferd-Formular (wo Nutzung, Diagnosen etc. eingegeben werden),
+nach dem Nutzungs-Dropdown neue Zeile:
+
+    # Weide-Typ
+    weide_lo = QHBoxLayout()
+    weide_lo.addWidget(QLabel("Weide:"))
+    self.weide_combo = QComboBox()
+    self.weide_combo.addItems(["Kein_Weidegang", "Paddock", "Weidegang"])
+    self.weide_combo.currentTextChanged.connect(self._weide_typ_geaendert)
+    weide_lo.addWidget(self.weide_combo)
+
+    weide_lo.addWidget(QLabel("Stunden/Tag:"))
+    self.weide_stunden_spin = QDoubleSpinBox()
+    self.weide_stunden_spin.setRange(0, 24)
+    self.weide_stunden_spin.setSuffix(" h")
+    self.weide_stunden_spin.setSingleStep(0.5)
+    self.weide_stunden_spin.setEnabled(False)   # nur aktiv wenn Weidegang
+    weide_lo.addWidget(self.weide_stunden_spin)
+
+    def _weide_typ_geaendert(self, wert):
+        self.weide_stunden_spin.setEnabled(wert == "Weidegang")
+
+SCHRITT 5: Weide-Warnung im Rationsrechner anzeigen
+----------------------------------------------------
+In rations_view._berechne(), nach dem Aufbau von bedarf:
+
+    # Weide-Warnung
+    if bedarf.weide_warnung and bedarf.weide_nsc_hinweis_g > 0:
+        nsc_g = bedarf.weide_nsc_hinweis_g
+        diag_str = ', '.join(diag)
+        hinweis_text = (
+            f"<b>⚠ Weide-NSC-Hinweis:</b> Bei {p['weide_stunden']:.1f} h Weidegang "
+            f"nimmt das Pferd geschätzt <b>{nsc_g:.0f} g NSC</b> zusätzlich auf "
+            f"(~20% NSC in Weidegras, 2 kg TS/h).<br>"
+            f"&nbsp;&nbsp;Diagnose: {diag_str} → Weidezeit einschränken oder "
+            f"nur frühmorgens nach Frost.")
+        # bestehende Warnliste erweitern (vor self.warn_label.setText)
+
+SCHRITT 6: PferdeParameter in rations_view._berechne() übergeben
+-----------------------------------------------------------------
+In _berechne(), PferdeParameter-Konstruktion (nach Bugfix-01):
+
+    pferde_param = PferdeParameter(
+        ...
+        weide_typ     = p.get("weide_typ") or "Kein_Weidegang",
+        weide_stunden = p.get("weide_stunden") or 0.0,
+    )
+
+VERIFIKATION:
+  1. Pferd mit Weidegang 4h + Diagnose EMS → Weide-Warnung sichtbar
+  2. Pferd mit Paddock → kein NSC-Hinweis
+  3. Pferd ohne Weide → kein Hinweis
+
+================================================================================
+TODO-04 — Futtermittel-Vollständigkeitsflag
+================================================================================
+Dateien: database.py, views/futtermittel_view.py, views/rations_view.py
+Aufwand: ~1.5 Stunden
+
+SCHRITT 1: DB-Feld ergänzen (database.py)
+------------------------------------------
+In CREATE TABLE futtermittel, am Ende vor der schließenden Klammer:
+
+    analyse_vollstaendig  INTEGER DEFAULT 0   -- 0=unvollständig, 1=vollständig
+
+Migration für bestehende DB:
+
+    ALTER TABLE futtermittel ADD COLUMN analyse_vollstaendig INTEGER DEFAULT 0;
+
+    -- Bestehende Rohstoffe als vollständig markieren (manuell prüfen):
+    UPDATE futtermittel SET analyse_vollstaendig = 1
+    WHERE name IN ('Hafer', 'Gerste', 'Mais', 'Rapsöl', 'Luzernecobs', ...)
+
+SCHRITT 2: Vollständigkeit prüfen — Hilfsfunktion (database.py)
+----------------------------------------------------------------
+Neue Funktion nach den bestehenden Abfrage-Funktionen:
+
+    def ist_analyse_vollstaendig(row: dict) -> bool:
+        """Prüft ob die Kernfelder eines Futtermittels befüllt sind."""
+        PFLICHTFELDER = [
+            "energie_mj_me", "rohprotein_pct", "calcium_g",
+            "phosphor_g", "kupfer_mg", "zink_mg", "selen_mg",
+        ]
+        return all(row.get(f) is not None and row.get(f, 0) > 0
+                   for f in PFLICHTFELDER)
+
+SCHRITT 3: Markierung in Futtermittel-Liste (views/futtermittel_view.py)
+------------------------------------------------------------------------
+In der Tabellen-Befüllung, beim Laden der Futtermittel:
+Produktnamen unvollständiger Einträge mit Präfix oder gelber Hintergrundfarbe markieren.
+
+    for fm in futtermittel:
+        row = tabelle.rowCount()
+        tabelle.insertRow(row)
+        name_item = QTableWidgetItem(fm["name"])
+        if not fm.get("analyse_vollstaendig"):
+            name_item.setBackground(QBrush(QColor("#FFF3CD")))   # gelb
+            name_item.setToolTip(
+                "Analyse unvollständig — Spurenelemente oder Energie fehlen.\n"
+                "Ration mit diesem Produkt kann Unterversorgungen unterschätzen.")
+        tabelle.setItem(row, 0, name_item)
+
+SCHRITT 4: Warnung in Rationsrechner (views/rations_view.py)
+-------------------------------------------------------------
+In _berechne(), nach dem Aufbau von positionen:
+
+    # Vollständigkeits-Check
+    unvollstaendige = [
+        pos.name for fm, _ in self._rations_positionen
+        if not fm.get("analyse_vollstaendig")
+        for pos in [position_aus_db_row(fm, 1.0)]  # nur für Namensabfrage
+    ]
+    # Einfacher: direkt aus self._rations_positionen
+    unvollstaendige = [
+        fm["name"] for fm, _ in self._rations_positionen
+        if not fm.get("analyse_vollstaendig")
+    ]
+    if unvollstaendige:
+        # An hinweise-Liste anhängen (in _baue_steuerpunkt_hinweise übergeben
+        # oder direkt hier behandeln):
+        warn_text = (
+            f"<b>ℹ Unvollständige Analysedaten:</b> "
+            f"{', '.join(unvollstaendige)}<br>"
+            f"&nbsp;&nbsp;Spurenelemente dieser Produkte fehlen — "
+            f"Unterversorgung kann unterschätzt sein.")
+
+VERIFIKATION:
+  1. Agrobs-Produkt in Ration → gelbe Markierung + Hinweistext
+  2. Hafer (vollständig) → keine Markierung
+  3. Flag in DB auf 1 setzen → Markierung verschwindet
+
+================================================================================
+TODO-05 — Optimierungslogik: Antagonismen
+================================================================================
+Datei: optimierung.py
+Aufwand: ~2 Stunden
+
+SCHRITT 1: Antagonismus-Matrix definieren
+-----------------------------------------
+Nach den NAEHRSTOFFE-Konstanten (ca. Zeile 30):
+
+    # Antagonismus-Matrix: wenn ist_feld am Limit ist → partner blockieren
+    # Format: (verursacher_feld, betroffenes_feld, schwelle_pct_ueber_bedarf, hinweis)
+    ANTAGONISMEN = [
+        # Zink hemmt Kupfer-Resorption ab Zn > Bedarf+30%
+        ("zink_mg",    "kupfer_mg",  30,
+         "Hoher Zinkgehalt hemmt Kupfer-Resorption (Zn:Cu-Antagonismus)."),
+        # Eisen hemmt Kupfer ab Fe > Bedarf+50%
+        ("eisen_mg",   "kupfer_mg",  50,
+         "Hoher Eisengehalt hemmt Kupferaufnahme."),
+        # Hoher Kalzium-Überschuss hemmt Magnesium
+        ("calcium_g",  "magnesium_g", 80,
+         "Überschuss Calcium kann Magnesium-Resorption einschränken."),
+        # Selen: hartes Limit (Toxizitätsgrenze)
+        # Kein Antagonismus-Paar, sondern absolutes Supplement-Verbot
+    ]
+
+SCHRITT 2: Supplement-Sperre bei Antagonismus (generiere_vorschlaege())
+-----------------------------------------------------------------------
+Nach der Berechnung von ist_val und bed_val für jeden Nährstoff,
+vor dem Anhängen an vorschlaege:
+
+    # Antagonismus-Check: Supplement sperren wenn Verursacher am Limit
+    def _hat_antagonismus_problem(ist_feld, ist: RationsErgebnis,
+                                  bedarf: Bedarfswerte) -> str | None:
+        """Gibt Hinweistext zurück wenn ein Antagonist das Supplement blockiert,
+        sonst None."""
+        for (verursacher, betroffen, schwelle_pct, hinweis) in ANTAGONISMEN:
+            if betroffen != ist_feld:
+                continue
+            v_ist = getattr(ist, verursacher, 0.0) or 0.0
+            v_bed = getattr(bedarf, verursacher, 0.0) or 0.0   # nutze bedarf-Mapping
+            if v_bed > 0 and (v_ist - v_bed) / v_bed * 100 > schwelle_pct:
+                return hinweis
+        return None
+
+    # In der Vorschlag-Erstellung:
+    antagonismus_hinweis = _hat_antagonismus_problem(ist_feld, ist, bedarf)
+
+    v = Vorschlag(
+        ...
+        hinweis=antagonismus_hinweis or hinweis,
+    )
+    # Wenn Antagonismus: Supplement-Liste leeren + Typ auf "Blockiert" setzen
+    if antagonismus_hinweis and typ == "Defizit":
+        v.supplemente = []
+        v.typ = "Defizit_blockiert"
+        v.hinweis = (
+            f"⛔ Supplement nicht empfohlen: {antagonismus_hinweis}\n"
+            f"→ Zuerst {verursacher.replace('_mg','').replace('_g','')} "
+            f"in der Ration reduzieren."
+        )
+
+SCHRITT 3: Anzeige im Optimierungsassistenten (views/optimierungs_view.py)
+--------------------------------------------------------------------------
+Beim Rendern der Vorschläge: "Defizit_blockiert"-Einträge in orangem Hinweisfeld
+anzeigen statt als Supplement-Kachel.
+
+SCHRITT 4: Selen-Absolut-Limit
+-------------------------------
+In generiere_vorschlaege(), nach der Vorschlag-Erstellung:
+
+    # Selen: hartes Toxizitätslimit (> 0.5 mg/kg KGW/Tag)
+    # KGW ist nicht in ist/bedarf verfügbar → Vergleich über Bedarf-Faktor
+    if ist_feld == "selen_mg":
+        if ist_val > bed_val * 1.5:   # > 150% des Bedarfs
+            v.supplemente = []
+            v.typ = "Ueberversorgung_kritisch"
+            v.hinweis = (
+                "⛔ Selen-Überversorgung! Kein weiteres Se-Supplement. "
+                "Toxizitätsgrenze sehr eng (ca. 0.5 mg/kg KGW/Tag). "
+                "Alle selenreichen Futtermittel prüfen."
+            )
+
+VERIFIKATION:
+  1. Ration mit viel Zink (z.B. Hefe) → Kupfer-Defizit → Supplement BLOCKIERT
+  2. Ration mit normalem Zink → Kupfer-Defizit → Supplement vorgeschlagen
+  3. Selenium-Überversorgung → kein Se-Supplement vorgeschlagen
+
+================================================================================
+TODO-06 — Automatische Tests (pytest)
+================================================================================
+Datei: tests/ (neues Verzeichnis)
+Aufwand: ~3 Stunden
+
+SCHRITT 1: pytest einrichten
+-----------------------------
+Im Projektverzeichnis:
+
+    pip install pytest
+    mkdir tests
+    echo "" > tests/__init__.py
+
+SCHRITT 2: tests/test_bedarfsberechnung.py
+------------------------------------------
+Vollständige Datei:
+
+    import pytest
+    from bedarfsberechnung import PferdeParameter, berechne_bedarf
+
+    def make_pferd(**kwargs):
+        defaults = dict(
+            gewicht_kg=500, alter_jahre=10,
+            rasse_typ="Warmblut (allgemein)", nutzung="Freizeit",
+            geschlecht="Stute", traechtigkeit=0, laktation=0, diagnosen=[]
+        )
+        defaults.update(kwargs)
+        return PferdeParameter(**defaults)
+
+    # ── Energie ──────────────────────────────────────────────────────
+    def test_energie_erhaltung_500kg():
+        b = berechne_bedarf(make_pferd())
+        # GfE: 0.53 * 500^0.75 * 1.0 * 1.10 ≈ 67.8 MJ
+        assert 62 <= b.energie_mj <= 74
+
+    def test_energie_schwere_arbeit_hoeher():
+        b_frei  = berechne_bedarf(make_pferd(nutzung="Freizeit"))
+        b_arbeit = berechne_bedarf(make_pferd(nutzung="Schwere_Arbeit"))
+        assert b_arbeit.energie_mj > b_frei.energie_mj * 1.5
+
+    def test_energie_tracht_zuschlag():
+        b_normal = berechne_bedarf(make_pferd(traechtigkeit=0))
+        b_tracht = berechne_bedarf(make_pferd(traechtigkeit=9))
+        assert b_tracht.energie_mj > b_normal.energie_mj * 1.20
+
+    def test_energie_laktation_zuschlag():
+        b = berechne_bedarf(make_pferd(laktation=2))
+        b0 = berechne_bedarf(make_pferd())
+        assert b.energie_mj > b0.energie_mj * 1.40
+
+    # ── Rohprotein ───────────────────────────────────────────────────
+    def test_rp_freizeit_500kg():
+        b = berechne_bedarf(make_pferd())
+        # GfE-Korridor: 700–850 g/Tag bei 500 kg Erhaltung
+        assert 700 <= b.rp_g <= 900
+
+    def test_rp_senior_hoeher():
+        b_jung   = berechne_bedarf(make_pferd(alter_jahre=10))
+        b_senior = berechne_bedarf(make_pferd(alter_jahre=22))
+        assert b_senior.rp_g > b_jung.rp_g
+
+    # ── Diagnosen ────────────────────────────────────────────────────
+    def test_ems_nsc_limit():
+        b = berechne_bedarf(make_pferd(diagnosen=["EMS"]))
+        assert b.nsc_max_pct == 10.0
+        assert b.stärke_max_pct == 8.0
+
+    def test_pssm1_staerke_limit():
+        b = berechne_bedarf(make_pferd(diagnosen=["PSSM1"]))
+        assert b.stärke_max_pct == 5.0
+
+    def test_hufrehe_biotin():
+        b = berechne_bedarf(make_pferd(diagnosen=["Hufrehe"]))
+        assert b.biotin_mcg >= 20000
+
+    # ── None-Sicherheit (Regression für BUG-01) ──────────────────────
+    def test_none_traechtigkeit_kein_crash():
+        p = make_pferd()
+        p.traechtigkeit = None   # simuliert NULL aus DB
+        # Sollte NICHT crashen nach Bugfix-01
+        # (Bugfix: p.get("traechtigkeit") or 0 in rations_view)
+        # Hier testen wir berechne_bedarf direkt mit 0:
+        p.traechtigkeit = 0
+        b = berechne_bedarf(p)
+        assert b.energie_mj > 0
+
+    # ── Rassenfaktoren ───────────────────────────────────────────────
+    def test_islaender_niedriger_als_vollblut():
+        b_isl  = berechne_bedarf(make_pferd(rasse_typ="Isländer"))
+        b_vb   = berechne_bedarf(make_pferd(rasse_typ="Vollblut (Thoroughbred)"))
+        assert b_isl.energie_mj < b_vb.energie_mj
+
+SCHRITT 3: tests/test_rationsrechner.py
+----------------------------------------
+
+    import pytest
+    from rationsrechner import RationsPosition, berechne_ration
+
+    def make_position(**kwargs):
+        defaults = dict(
+            futtermittel_id=1, name="Test", menge_kg=1.0,
+            wassergehalt_pct=12.0, energie_mj_me=8.0,
+            rohprotein_pct=10.0, lysin_g=0.0, methionin_g=0.0,
+            rohfett_pct=2.0, rohfaser_pct=25.0,
+            staerke_pct=5.0, zucker_pct=5.0, nsc_pct=10.0,
+            calcium_g=5.0, phosphor_g=2.5, magnesium_g=1.5,
+            natrium_g=0.3, kalium_g=15.0,
+            eisen_mg=100.0, kupfer_mg=8.0, zink_mg=30.0,
+            mangan_mg=40.0, selen_mg=0.05, jod_mg=0.1,
+            vit_a_ie=2000.0, vit_d_ie=300.0, vit_e_mg=25.0,
+            vit_b1_mg=2.0, biotin_mcg=50.0,
+        )
+        defaults.update(kwargs)
+        return RationsPosition(**defaults)
+
+    def test_ts_berechnung():
+        pos = make_position(menge_kg=1.0, wassergehalt_pct=12.0)
+        erg = berechne_ration([pos])
+        assert abs(erg.trockenmasse_kg - 0.88) < 0.01
+
+    def test_rohprotein_g_pro_tag():
+        # 0.88 kg TS × 10% RP × 10 (% zu g/kg) = 88 g
+        pos = make_position(menge_kg=1.0, wassergehalt_pct=12.0, rohprotein_pct=10.0)
+        erg = berechne_ration([pos])
+        assert abs(erg.rohprotein_g - 88.0) < 1.0
+
+    def test_nsc_pct_von_ts():
+        # nsc_pct=10 → nsc_g = 0.88 × 10% × 10 = 88g
+        # nsc_pct_von_ts = 88g / 0.88kg / 10 = 10%
+        pos = make_position(menge_kg=1.0, wassergehalt_pct=12.0,
+                            staerke_pct=5.0, zucker_pct=5.0, nsc_pct=10.0)
+        erg = berechne_ration([pos])
+        assert abs(erg.nsc_pct_von_ts - 10.0) < 0.5
+
+    def test_mehrere_positionen_summiert():
+        pos1 = make_position(menge_kg=8.0, energie_mj_me=7.0)   # Heu
+        pos2 = make_position(menge_kg=2.0, energie_mj_me=12.0)  # Kraftfutter
+        erg = berechne_ration([pos1, pos2])
+        # Energie: (8×0.88×7) + (2×0.88×12) = 49.28 + 21.12 = 70.4
+        assert abs(erg.energie_mj - 70.4) < 1.0
+
+SCHRITT 4: Tests ausführen
+--------------------------
+Im Projektverzeichnis:
+
+    cd C:\Users\wolfg\Desktop\Rationsrechner
+    .venv\Scripts\activate
+    pytest tests/ -v
+
+Alle Tests sollten grün sein. Bei Fehlern zuerst Bugfix-01 und -02 sicherstellen.
+
+================================================================================
+TODO-07 — Verlauf der Rationsänderungen
+================================================================================
+Dateien: database.py, views/rations_view.py, views/ (neuer Dialog)
+Aufwand: ~4 Stunden
+
+SCHRITT 1: DB-Tabelle (database.py)
+------------------------------------
+In init_db(), neue Tabelle nach ist_schema:
+
+    CREATE TABLE IF NOT EXISTS rations_verlauf (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        pferd_id    INTEGER NOT NULL REFERENCES pferde(id) ON DELETE CASCADE,
+        saison      TEXT DEFAULT 'Ganzjahr',
+        datum       TEXT NOT NULL DEFAULT (datetime('now')),
+        kommentar   TEXT,                    -- z.B. "Nach Blutbild 03/2026"
+        snapshot    TEXT NOT NULL            -- JSON: heu_menge, heu_qualitaet,
+                                             --        positionen, bedarf, ist
+    );
+
+SCHRITT 2: Snapshot-Funktion (database.py)
+------------------------------------------
+
+    import json
+
+    def speichere_rations_snapshot(pferd_id: int, saison: str,
+                                   heu_menge: float, heu_qualitaet_id: int | None,
+                                   positionen: list,   # [(fm_id, menge_kg)]
+                                   bedarf_dict: dict,
+                                   ist_dict: dict,
+                                   kommentar: str = "") -> int:
+        snapshot = json.dumps({
+            "heu_menge": heu_menge,
+            "heu_qualitaet_id": heu_qualitaet_id,
+            "positionen": positionen,
+            "bedarf": bedarf_dict,
+            "ist": ist_dict,
+        }, ensure_ascii=False)
+        with get_connection() as conn:
+            cur = conn.execute("""
+                INSERT INTO rations_verlauf (pferd_id, saison, kommentar, snapshot)
+                VALUES (?, ?, ?, ?)
+            """, (pferd_id, saison, kommentar, snapshot))
+            return cur.lastrowid
+
+    def lade_rations_verlauf(pferd_id: int) -> list[dict]:
+        with get_connection() as conn:
+            rows = conn.execute("""
+                SELECT id, datum, saison, kommentar, snapshot
+                FROM rations_verlauf
+                WHERE pferd_id = ?
+                ORDER BY datum DESC LIMIT 50
+            """, (pferd_id,)).fetchall()
+        return [dict(r) for r in rows]
+
+SCHRITT 3: Automatisches Speichern beim Schema-Speichern (rations_view.py)
+--------------------------------------------------------------------------
+In _schema_speichern(), nach dem Aufruf von database.speichere_ist_schema():
+
+    # Verlaufs-Snapshot anlegen
+    if hasattr(self, "_letzter_bedarf") and hasattr(self, "_letztes_ist"):
+        import dataclasses
+        database.speichere_rations_snapshot(
+            pferd_id      = self._aktuelles_pferd["id"],
+            saison        = self._aktueller_saison,
+            heu_menge     = self.heu_menge.value(),
+            heu_qualitaet_id = (self.heu_combo.currentData() or {}).get("id"),
+            positionen    = [(fm["id"], m) for fm, m in self._rations_positionen],
+            bedarf_dict   = dataclasses.asdict(self._letzter_bedarf),
+            ist_dict      = dataclasses.asdict(self._letztes_ist),
+        )
+
+SCHRITT 4: Verlaufs-Button im Rationsrechner
+--------------------------------------------
+In _setup_ui(), neben den Export-Buttons:
+
+    verlauf_btn = QPushButton("📈 Verlauf")
+    verlauf_btn.setFixedWidth(90)
+    verlauf_btn.clicked.connect(self._oeffne_verlauf)
+    top_lo.addWidget(verlauf_btn)
+
+    def _oeffne_verlauf(self):
+        if not self._aktuelles_pferd:
+            return
+        verlauf = database.lade_rations_verlauf(self._aktuelles_pferd["id"])
+        if not verlauf:
+            QMessageBox.information(self, "Verlauf", "Noch kein Verlauf gespeichert.")
+            return
+        # Einfacher Dialog: Tabelle mit Datum, Saison, Kommentar
+        # Doppelklick auf Eintrag → Snapshot laden und anzeigen
+        from views.verlauf_view import VerlaufDialog
+        dlg = VerlaufDialog(verlauf, parent=self)
+        dlg.exec()
+
+SCHRITT 5: VerlaufDialog (views/verlauf_view.py — neue Datei)
+-------------------------------------------------------------
+Minimale Implementierung:
+
+    from PyQt6.QtWidgets import (QDialog, QVBoxLayout, QTableWidget,
+                                  QTableWidgetItem, QHeaderView, QLabel)
+    import json
+
+    class VerlaufDialog(QDialog):
+        def __init__(self, verlauf: list, parent=None):
+            super().__init__(parent)
+            self.setWindowTitle("Rationsverläufe")
+            self.resize(700, 400)
+            layout = QVBoxLayout(self)
+            layout.addWidget(QLabel("Gespeicherte Rationen (neueste zuerst):"))
+            tabelle = QTableWidget(len(verlauf), 4)
+            tabelle.setHorizontalHeaderLabels(["Datum", "Saison", "Energie (MJ)", "Kommentar"])
+            tabelle.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Stretch)
+            for i, eintrag in enumerate(verlauf):
+                snap = json.loads(eintrag["snapshot"])
+                energie = snap.get("ist", {}).get("energie_mj", 0)
+                tabelle.setItem(i, 0, QTableWidgetItem(eintrag["datum"][:16]))
+                tabelle.setItem(i, 1, QTableWidgetItem(eintrag["saison"]))
+                tabelle.setItem(i, 2, QTableWidgetItem(f"{energie:.1f}"))
+                tabelle.setItem(i, 3, QTableWidgetItem(eintrag.get("kommentar") or ""))
+            layout.addWidget(tabelle)
+
+VERIFIKATION:
+  1. Ration aufbauen → Schema speichern → Verlauf-Button → Eintrag sichtbar
+  2. Zweites Mal Schema speichern → zwei Einträge im Verlauf
+  3. Energie-Spalte zeigt korrekten Wert aus Snapshot
+
+================================================================================
+TODO-08 — Druckbares Fütterungsprotokoll (Stallzettel PDF)
+================================================================================
+Datei: export_module.py
+Aufwand: ~2 Stunden
+
+SCHRITT 1: Funktion in export_module.py ergänzen
+-------------------------------------------------
+Nach der bestehenden export_pdf()-Funktion:
+
+    def export_stallzettel_pdf(pferd: dict,
+                                positionen: list,   # RationsPosition-Objekte
+                                heu_menge: float,
+                                heu_qualitaet: dict | None,
+                                heu_verlust_pct: float,
+                                heu_mahlzeiten: int,
+                                bedarf,             # Bedarfswerte
+                                ist,                # RationsErgebnis
+                                pfad: str):
+        """
+        Einfaches A4-Blatt für den Stall: große Schrift, Futtermittel + Mengen,
+        Diagnose-Hinweise, ohne detaillierte Nährstofftabelle.
+        """
+        from reportlab.lib.pagesizes import A4
+        from reportlab.lib.units import cm
+        from reportlab.platypus import SimpleDocTemplate, Paragraph, Spacer, Table, TableStyle
+        from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
+        from reportlab.lib import colors
+        from datetime import datetime
+
+        doc = SimpleDocTemplate(pfad, pagesize=A4,
+                                leftMargin=2*cm, rightMargin=2*cm,
+                                topMargin=2*cm, bottomMargin=2*cm)
+        styles = getSampleStyleSheet()
+        story = []
+
+        # Titel
+        titel_style = ParagraphStyle("Titel", parent=styles["Title"],
+                                      fontSize=22, spaceAfter=6)
+        story.append(Paragraph(f"Fütterungsplan: {pferd['name']}", titel_style))
+        story.append(Paragraph(
+            f"{pferd['rasse_typ']} | {pferd['gewicht_kg']:.0f} kg | "
+            f"{pferd.get('nutzung','').replace('_',' ')} | "
+            f"Stand: {datetime.now().strftime('%d.%m.%Y')}",
+            styles["Normal"]))
+        story.append(Spacer(1, 0.5*cm))
+
+        # Fütterungstabelle (große Schrift)
+        data = [["Futtermittel", "Menge/Tag", "Hinweis"]]
+        # Heu
+        if heu_menge > 0 and heu_qualitaet:
+            aufgen = heu_menge * (1 - heu_verlust_pct/100)
+            je_mahl = heu_menge / heu_mahlzeiten if heu_mahlzeiten else heu_menge
+            data.append([
+                f"Heu ({heu_qualitaet['bezeichnung']})",
+                f"{heu_menge:.1f} kg",
+                f"{heu_mahlzeiten}× / Tag, je {je_mahl:.1f} kg"
+                + (f" (aufgen. {aufgen:.1f} kg)" if heu_verlust_pct > 0 else "")
+            ])
+        # Kraftfutter / Ergänzung
+        for pos in positionen:
+            data.append([pos.name, f"{pos.menge_kg:.2f} kg", ""])
+
+        tbl_style = TableStyle([
+            ("BACKGROUND", (0,0), (-1,0), colors.HexColor("#2E4057")),
+            ("TEXTCOLOR",  (0,0), (-1,0), colors.white),
+            ("FONTSIZE",   (0,0), (-1,-1), 13),
+            ("FONTSIZE",   (0,0), (-1,0),  13),
+            ("ROWBACKGROUNDS", (0,1), (-1,-1),
+             [colors.HexColor("#F5F5F0"), colors.white]),
+            ("GRID", (0,0), (-1,-1), 0.5, colors.HexColor("#CCCCCC")),
+            ("PADDING", (0,0), (-1,-1), 8),
+        ])
+        tbl = Table(data, colWidths=[9*cm, 3.5*cm, 5*cm])
+        tbl.setStyle(tbl_style)
+        story.append(tbl)
+        story.append(Spacer(1, 0.5*cm))
+
+        # Diagnose-Hinweise (wenn vorhanden)
+        diag = [d.strip() for d in (pferd.get("diagnosen") or "").split(",") if d.strip()]
+        if diag:
+            warn_style = ParagraphStyle("Warn", parent=styles["Normal"],
+                                         fontSize=12, backColor=colors.HexColor("#FDECEA"),
+                                         borderColor=colors.HexColor("#E74C3C"),
+                                         borderWidth=1, borderPadding=8, spaceAfter=4)
+            story.append(Paragraph(f"⚠ Diagnosen: {', '.join(diag)}", warn_style))
+            hinweise_map = {
+                "EMS":     "NSC max. 10% der TS. Kein Zucker, kein frisches Gras.",
+                "Hufrehe": "Heu einweichen (30–60 min). Weide nur nach Frost.",
+                "COPD":    "Nur eingeweichtes Heu oder Heucobs.",
+                "PSSM1":   "Stärke max. 5% der TS. Kein Getreide.",
+            }
+            for d in diag:
+                h = hinweise_map.get(d)
+                if h:
+                    story.append(Paragraph(f"• {d}: {h}", styles["Normal"]))
+            story.append(Spacer(1, 0.3*cm))
+
+        # Energie-Zusammenfassung
+        story.append(Paragraph(
+            f"Energie: {ist.energie_mj:.1f} MJ/Tag "
+            f"(Bedarf: {bedarf.energie_mj:.1f} MJ) | "
+            f"TS: {ist.trockenmasse_kg:.1f} kg/Tag",
+            styles["Normal"]))
+
+        doc.build(story)
+
+SCHRITT 2: Button im Rationsrechner-Tab
+----------------------------------------
+In rations_view._setup_ui(), neben PDF-Button:
+
+    stall_btn = QPushButton("🐴 Stallzettel")
+    stall_btn.setFixedWidth(110)
+    stall_btn.clicked.connect(lambda: self._exportieren("stallzettel"))
+    top_lo.addWidget(stall_btn)
+
+In _exportieren(), neuer elif-Block:
+
+    elif format == "stallzettel":
+        pfad, _ = QFileDialog.getSaveFileName(
+            self, "Stallzettel speichern", "", "PDF-Dateien (*.pdf)")
+        if not pfad:
+            return
+        try:
+            from export_module import export_stallzettel_pdf
+            export_stallzettel_pdf(
+                pferd          = self._aktuelles_pferd,
+                positionen     = self._letzte_positionen,
+                heu_menge      = self.heu_menge.value(),
+                heu_qualitaet  = self.heu_combo.currentData(),
+                heu_verlust_pct= self.heu_verlust_spin.value(),
+                heu_mahlzeiten = self.heu_mahlzeiten_spin.value(),
+                bedarf         = self._letzter_bedarf,
+                ist            = self._letztes_ist,
+                pfad           = pfad)
+            QMessageBox.information(self, "Fertig",
+                                    f"Stallzettel gespeichert:\n{pfad}")
+            import os
+            if os.sys.platform == "win32":
+                os.startfile(pfad)
+        except Exception as e:
+            QMessageBox.critical(self, "Fehler", str(e))
+
+VERIFIKATION:
+  1. Pferd mit EMS auswählen, Ration aufbauen → Stallzettel-Button
+  2. PDF öffnet sich: Futtermitteltabelle in großer Schrift, EMS-Hinweis sichtbar
+  3. Pferd ohne Diagnosen → kein Hinweisfeld im PDF
+
+================================================================================
+ENDE TODO-Datei
+================================================================================

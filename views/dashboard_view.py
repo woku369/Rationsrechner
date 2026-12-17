@@ -137,17 +137,10 @@ class DashboardView(QWidget):
     def aktualisiere(self):
         """Aktualisiert die Statistik-Karten."""
         try:
-            import database
-            from database import get_connection
-            with get_connection() as conn:
-                kunden  = conn.execute("SELECT COUNT(*) FROM kunden").fetchone()[0]
-                pferde  = conn.execute("SELECT COUNT(*) FROM pferde").fetchone()[0]
-                futter  = conn.execute("SELECT COUNT(*) FROM futtermittel WHERE aktiv=1").fetchone()[0]
-                rat     = conn.execute("SELECT COUNT(*) FROM rationen WHERE aktiv=1").fetchone()[0]
-
-            self.card_kunden.setze_wert(kunden)
-            self.card_pferde.setze_wert(pferde)
-            self.card_futter.setze_wert(futter)
-            self.card_rationen.setze_wert(rat)
+            zaehler = database.dashboard_zaehler()
+            self.card_kunden.setze_wert(zaehler["kunden"])
+            self.card_pferde.setze_wert(zaehler["pferde"])
+            self.card_futter.setze_wert(zaehler["futter"])
+            self.card_rationen.setze_wert(zaehler["rationen"])
         except Exception:
             pass

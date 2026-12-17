@@ -10,10 +10,33 @@ from PyQt6.QtWidgets import (
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont
 import database
+from validierung import validiere_pferd
 
 
-DIAGNOSEN_LISTE = ["EMS", "Cushing", "PSSM1", "PSSM2", "MIM",
+WEIDE_TYPEN = ["Kein_Weidegang", "Paddock", "Weidegang"]
+WEIDE_LABEL = {
+    "Kein_Weidegang": "Kein Weidegang",
+    "Paddock":        "Paddock (ohne Bewuchs)",
+    "Weidegang":      "Weidegang (Bewuchs)",
+}
+
+
+DIAGNOSEN_LISTE = ["EMS", "Cushing", "PSSM1", "PSSM2_MIM",
                    "Hufrehe", "COPD"]
+
+# Anzeigenamen für Diagnose-Checkboxen (DB-Key → Label)
+DIAGNOSEN_LABELS = {
+    "PSSM2_MIM": "PSSM2 / Myopathie (Verdacht)",
+}
+DIAGNOSEN_TOOLTIPS = {
+    "PSSM2_MIM": (
+        "Umfasst: klinischen Verdacht auf Muskelerkrankung, PSSM2 nach "
+        "Histopathologie, MFM/MIM-Diagnose.\n"
+        "PSSM2-Gentests (P-Varianten) gelten wissenschaftlich als nicht valide "
+        "(EVJ 2020/2022).\nDiagnosesicherheit liegt beim Tierarzt."
+    ),
+}
+
 
 # Format: (Anzeigename, wählbar)
 # Nicht-wählbare Einträge werden als Gruppenüberschrift (deaktiviert) dargestellt
@@ -125,12 +148,43 @@ class PferdDialog(QDialog):
         self.gewicht_spin.setValue(self.pferd.get("gewicht_kg", 500))
         form.addRow("Gewicht:", self.gewicht_spin)
 
+        self.stockmass_spin = QDoubleSpinBox()
+        self.stockmass_spin.setRange(0, 230)
+        self.stockmass_spin.setSuffix(" cm")
+        self.stockmass_spin.setDecimals(1)
+        self.stockmass_spin.setSpecialValueText("– nicht bekannt –")
+        self.stockmass_spin.setValue(self.pferd.get("stockmass_cm") or 0.0)
+        self.stockmass_spin.setToolTip(
+            "Stockmaß (Widerristhöhe) in cm – optional.\n"
+            "Wird für die rassetypische Gewichtsbewertung verwendet.")
+        form.addRow("Stockmaß (optional):", self.stockmass_spin)
+
+        self.bcs_spin = QDoubleSpinBox()
+        self.bcs_spin.setRange(0, 9)
+        self.bcs_spin.setDecimals(1)
+        self.bcs_spin.setSingleStep(0.5)
+        self.bcs_spin.setSpecialValueText("– nicht bewertet –")
+        self.bcs_spin.setValue(self.pferd.get("bcs") or 0.0)
+        self.bcs_spin.setToolTip(
+            "Body Condition Score 1–9 (Henneke), optional.\n"
+            "Ziel lt. Gruber-Tabelle (LfL): 5, ältere Pferde 5–6.\n"
+            "Energie-Korrektur: ±5 % je Punkt außerhalb des Zielbereichs,\n"
+            "max. ±15 % (Praxisannahme – GfE nennt keinen Zahlenfaktor).")
+        form.addRow("BCS (optional):", self.bcs_spin)
+
         self.alter_spin = QDoubleSpinBox()
         self.alter_spin.setRange(0, 40)
         self.alter_spin.setSuffix(" Jahre")
         self.alter_spin.setSingleStep(0.5)
         self.alter_spin.setValue(self.pferd.get("alter_jahre", 8))
         form.addRow("Alter:", self.alter_spin)
+
+        self.geburtsjahr_spin = QSpinBox()
+        self.geburtsjahr_spin.setRange(0, 2030)
+        self.geburtsjahr_spin.setSpecialValueText("\u2013 nicht angegeben \u2013")
+        self.geburtsjahr_spin.setValue(self.pferd.get("geburtsjahr") or 0)
+        self.geburtsjahr_spin.valueChanged.connect(self._geburtsjahr_geaendert)
+        form.addRow("Geburtsjahr:", self.geburtsjahr_spin)
 
         self.rasse_combo = QComboBox()
         self.rasse_combo.setMaxVisibleItems(25)
@@ -150,9 +204,29 @@ class PferdDialog(QDialog):
         self.nutzung_combo.setCurrentIndex(NUTZUNGEN.index(nutz))
         form.addRow("Nutzung:", self.nutzung_combo)
 
+        # Weide
+        weide_lo = QHBoxLayout()
+        self.weide_combo = QComboBox()
+        for wt in WEIDE_TYPEN:
+            self.weide_combo.addItem(WEIDE_LABEL[wt], wt)
+        akt_weide = self.pferd.get("weide_typ") or "Kein_Weidegang"
+        if akt_weide in WEIDE_TYPEN:
+            self.weide_combo.setCurrentIndex(WEIDE_TYPEN.index(akt_weide))
+        self.weide_combo.currentTextChanged.connect(self._weide_typ_geaendert)
+        weide_lo.addWidget(self.weide_combo)
+        weide_lo.addWidget(QLabel("Stunden/Tag:"))
+        self.weide_stunden_spin = QDoubleSpinBox()
+        self.weide_stunden_spin.setRange(0, 24)
+        self.weide_stunden_spin.setSuffix(" h")
+        self.weide_stunden_spin.setSingleStep(0.5)
+        self.weide_stunden_spin.setValue(self.pferd.get("weide_stunden") or 0.0)
+        self.weide_stunden_spin.setEnabled(akt_weide == "Weidegang")
+        weide_lo.addWidget(self.weide_stunden_spin)
+        form.addRow("Weide:", weide_lo)
         self.geschlecht_combo = QComboBox()
         self.geschlecht_combo.addItems(GESCHLECHTER)
-        idx_g = GESCHLECHTER.index(self.pferd.get("geschlecht", "Stute"))
+        gespeichertes_geschlecht = self.pferd.get("geschlecht") or "Stute"
+        idx_g = GESCHLECHTER.index(gespeichertes_geschlecht) if gespeichertes_geschlecht in GESCHLECHTER else 0
         self.geschlecht_combo.setCurrentIndex(idx_g)
         form.addRow("Geschlecht:", self.geschlecht_combo)
 
@@ -182,7 +256,10 @@ class PferdDialog(QDialog):
 
         self.diag_checks = {}
         for d in DIAGNOSEN_LISTE:
-            cb = QCheckBox(d)
+            label = DIAGNOSEN_LABELS.get(d, d)
+            cb = QCheckBox(label)
+            if d in DIAGNOSEN_TOOLTIPS:
+                cb.setToolTip(DIAGNOSEN_TOOLTIPS[d])
             cb.setChecked(d in aktive_diag)
             diag_layout.addWidget(cb)
             self.diag_checks[d] = cb
@@ -245,11 +322,26 @@ class PferdDialog(QDialog):
 
         diagnosen = [d for d, cb in self.diag_checks.items() if cb.isChecked()]
 
+        # PSSM1 und PSSM2_MIM schließen sich gegenseitig aus (GYS1-Logik)
+        if "PSSM1" in diagnosen and "PSSM2_MIM" in diagnosen:
+            QMessageBox.warning(
+                self, "Diagnose-Kombination ungültig",
+                "PSSM1 und PSSM2 / Myopathie schliessen sich aus:\n\n"
+                "PSSM1 = GYS1-Mutation nachgewiesen (positiver Gentest)\n"
+                "PSSM2 = GYS1-Mutation ausgeschlossen\n\n"
+                "Bitte nur eine der beiden Diagnosen eintragen.\n"
+                "Bei Unsicherheit: Tierarzt konsultieren."
+            )
+            return
+
         daten = {
             "kunde_id":             self.kunde_id,
             "name":                 self.name_edit.text().strip(),
             "gewicht_kg":           self.gewicht_spin.value(),
+            "stockmass_cm":         self.stockmass_spin.value() or None,
+            "bcs":                  self.bcs_spin.value() or None,
             "alter_jahre":          self.alter_spin.value(),
+            "geburtsjahr":          self.geburtsjahr_spin.value() or None,
             "rasse_typ":            self.rasse_combo.currentText(),
             "nutzung":              self.nutzung_combo.currentData(),
             "geschlecht":           self.geschlecht_combo.currentText(),
@@ -260,18 +352,47 @@ class PferdDialog(QDialog):
             "override_energie_mj":  self.override_energie_spin.value() if self.override_aktiv_check.isChecked() else None,
             "override_begruendung": self.override_begruendung_edit.text().strip() or None,
             "raufutter_min_kg":     self.raufutter_min_spin.value() or None,
+            "weide_typ":            self.weide_combo.currentData(),
+            "weide_stunden":        self.weide_stunden_spin.value() if self.weide_combo.currentData() == "Weidegang" else 0.0,
         }
 
         if self.pferd.get("id"):
             daten["id"] = self.pferd["id"]
 
+        # Plausibilitätsprüfung (biologisch unmöglich / klinisch bedenklich)
+        warnungen = validiere_pferd(daten)
+        if warnungen:
+            from PyQt6.QtWidgets import QMessageBox as _MB
+            msg = _MB(self)
+            msg.setWindowTitle("Eingabe prüfen")
+            msg.setIcon(_MB.Icon.Warning)
+            msg.setText("Folgende Eingaben scheinen unplausibel:")
+            msg.setInformativeText("\n".join(f"• {w}" for w in warnungen))
+            msg.setDetailedText("Das Pferd wird trotzdem gespeichert, "
+                                "wenn Sie auf 'Trotzdem speichern' klicken.")
+            ok_btn  = msg.addButton("Trotzdem speichern", _MB.ButtonRole.AcceptRole)
+            abb_btn = msg.addButton("Abbrechen",          _MB.ButtonRole.RejectRole)
+            msg.exec()
+            if msg.clickedButton() == abb_btn:
+                return
+
         database.speichere_pferd(daten)
         self.accept()
+
+    def _geburtsjahr_geaendert(self, year: int):
+        if year > 0:
+            from datetime import date
+            alter = date.today().year - year
+            self.alter_spin.setValue(max(0.0, float(alter)))
 
     def _toggle_override(self, aktiv: bool):
         """Aktiviert / deaktiviert die Override-Eingabefelder."""
         self.override_energie_spin.setEnabled(aktiv)
         self.override_begruendung_edit.setEnabled(aktiv)
+
+    def _weide_typ_geaendert(self, _):
+        wert = self.weide_combo.currentData()
+        self.weide_stunden_spin.setEnabled(wert == "Weidegang")
 
 
 class KundenView(QWidget):
@@ -439,9 +560,7 @@ class KundenView(QWidget):
             f"Kunde '{k['name']}' und alle Pferde wirklich löschen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if antwort == QMessageBox.StandardButton.Yes:
-            from database import get_connection
-            with get_connection() as conn:
-                conn.execute("DELETE FROM kunden WHERE id=?", (k["id"],))
+            database.loesche_kunde(k["id"])
             self._lade_kunden()
             self.pferde_tabelle.setRowCount(0)
 
@@ -471,9 +590,7 @@ class KundenView(QWidget):
             f"Pferd '{p['name']}' wirklich löschen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if antwort == QMessageBox.StandardButton.Yes:
-            from database import get_connection
-            with get_connection() as conn:
-                conn.execute("DELETE FROM pferde WHERE id=?", (p["id"],))
+            database.loesche_pferd(p["id"])
             self._lade_pferde(self._aktueller_kunde_id)
 
 

@@ -159,6 +159,15 @@ class SupplementDialog(QDialog):
         self.maxdos_spin.setValue(float(self.sup.get("max_tagesdosis_einheit") or 0))
         dos_form.addRow("Max. Tagesdosis (Wirkstoff):", self.maxdos_spin)
 
+        self.preis_spin = QDoubleSpinBox()
+        self.preis_spin.setRange(0, 9999.99)
+        self.preis_spin.setDecimals(2)
+        self.preis_spin.setSuffix(" €/kg")
+        self.preis_spin.setSpecialValueText("– kein Preis hinterlegt –")
+        self.preis_spin.setToolTip("Einkaufspreis pro kg Produkt – wird für die Rationskostenberechnung verwendet.")
+        self.preis_spin.setValue(float(self.sup.get("preis_pro_kg") or 0))
+        dos_form.addRow("Preis (€/kg):", self.preis_spin)
+
         layout.addWidget(grp_dos)
 
         # ── Metadaten ──
@@ -227,6 +236,7 @@ class SupplementDialog(QDialog):
             "einheit":                self.einheit_combo.currentText(),
             "konzentration_je_kg":    konz,
             "max_tagesdosis_einheit": self.maxdos_spin.value() or None,
+            "preis_pro_kg":           self.preis_spin.value() or None,
             "bevorzugt":              1 if self.bevorzugt_check.isChecked() else 0,
             "quelle":                 self.quelle_edit.text().strip() or "Eigene Eingabe",
             "hinweis":                self.hinweis_edit.toPlainText().strip() or None,

@@ -3,12 +3,29 @@ Datenbankschicht - SQLite Schema und Datenzugriff
 Pferde-Rationsrechner
 """
 
+import logging
 import sqlite3
 import os
+import sys
+import shutil
 from pathlib import Path
 from datetime import datetime
 
-DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
+log = logging.getLogger(__name__)
+
+# Im frozen-Modus (PyInstaller-EXE) liegt die Datenbank unter
+# %APPDATA%\Rationsrechner\rationsrechner.db — persistent über Updates.
+# Beim ersten Start wird die Seed-DB aus dem Bundle-Verzeichnis dorthin kopiert.
+if getattr(sys, "frozen", False):
+    _appdata = Path(os.environ.get("APPDATA", Path.home())) / "Rationsrechner"
+    _appdata.mkdir(parents=True, exist_ok=True)
+    DB_PATH = _appdata / "rationsrechner.db"
+    # Seed-Datenbank aus dem extrahierten Bundle-Verzeichnis kopieren (nur wenn nötig)
+    _bundle_db = Path(sys._MEIPASS) / "rationsrechner.db"  # type: ignore[attr-defined]
+    if not DB_PATH.exists() and _bundle_db.exists():
+        shutil.copy2(_bundle_db, DB_PATH)
+else:
+    DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
 
 
 def get_connection() -> sqlite3.Connection:
@@ -38,11 +55,17 @@ def init_db():
             ("override_energie_mj",  "REAL"),
             ("override_begruendung", "TEXT"),
             ("raufutter_min_kg",     "REAL"),
+            ("bcs",                  "REAL"),   # Body Condition Score 1–9 (12/2026)
         ]:
             try:
                 conn.execute(f"ALTER TABLE pferde ADD COLUMN {col} {typ}")
             except Exception:
                 pass
+        # Migration: futtermittel — pcv XP (GfE 2014), % i. TS, optional (12/2026)
+        try:
+            conn.execute("ALTER TABLE futtermittel ADD COLUMN pcv_xp_pct REAL")
+        except Exception:
+            pass
         # Migration: rationen — Verlust und Mahlzeiten
         for col, typ in [
             ("heu_mahlzeiten",  "INTEGER DEFAULT 2"),
@@ -52,12 +75,135 @@ def init_db():
                 conn.execute(f"ALTER TABLE rationen ADD COLUMN {col} {typ}")
             except Exception:
                 pass
+        # Migration: rationen — Saison (Ganzjahr / Sommer / Winter)
+        try:
+            conn.execute("ALTER TABLE rationen ADD COLUMN saison TEXT DEFAULT 'Ganzjahr'")
+        except Exception:
+            pass
+        # Migration: rationen — Heu-Preis für Kostenberechnung
+        try:
+            conn.execute("ALTER TABLE rationen ADD COLUMN heu_preis_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: Rations-Workflow (Ist / Plan / Archiv)
+        for col, typ in [
+            ("status",        "TEXT DEFAULT 'Ist'"),
+            ("vorgaenger_id", "INTEGER"),
+            ("kommentar",     "TEXT"),
+        ]:
+            try:
+                conn.execute(f"ALTER TABLE rationen ADD COLUMN {col} {typ}")
+            except Exception:
+                pass
+        # Bestehende Ist-Schemata auf status='Ist' setzen (Bestand)
+        conn.execute(
+            "UPDATE rationen SET status = 'Ist' WHERE bezeichnung = 'Ist-Schema'"
+            " AND (status IS NULL OR status = '')"
+        )
+        # Migration: pferde — Stockmaß in cm (optional)
+        try:
+            conn.execute("ALTER TABLE pferde ADD COLUMN stockmass_cm REAL")
+        except Exception:
+            pass
+        # Migration: pferde — Weidestunden
+        for col, typ in [
+            ("weide_typ",     "TEXT DEFAULT 'Kein_Weidegang'"),
+            ("weide_stunden", "REAL DEFAULT 0.0"),
+        ]:
+            try:
+                conn.execute(f"ALTER TABLE pferde ADD COLUMN {col} {typ}")
+            except Exception:
+                pass
+        # Migration: pferde — Geburtsjahr (für automatische Altersberechnung)
+        try:
+            conn.execute("ALTER TABLE pferde ADD COLUMN geburtsjahr INTEGER DEFAULT NULL")
+        except Exception:
+            pass
+        # Migration: futtermittel — Preis pro kg (für Rationskostenberechnung)
+        try:
+            conn.execute("ALTER TABLE futtermittel ADD COLUMN preis_pro_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: futtermittel — Vollständigkeitsflag
+        try:
+            conn.execute("ALTER TABLE futtermittel ADD COLUMN analyse_vollstaendig INTEGER DEFAULT 0")
+        except Exception:
+            pass
+        # Migration: supplement_katalog — Preis pro kg
+        try:
+            conn.execute("ALTER TABLE supplement_katalog ADD COLUMN preis_pro_kg REAL DEFAULT 0.0")
+        except Exception:
+            pass
+        # Migration: gedämpftes Heu in heu_qualitaet (falls insert_gedaempftes_heu.py noch nicht gelaufen)
+        _migrate_gedaempftes_heu(conn)
+        # Migration: AGROBS Wiesencobs/Wiesenflakes Spurenelemente + Aminosäuren (03/2026)
+        # Quelle: Excel-DB Pferdefutter_Naehrwertdatenbank_VERIFIZIERT.xlsx
+        for (name, hersteller, ku, zn, mn, se, ly, me) in [
+            ("PRE ALPIN Wiesencobs®",  "Agrobs", 6.70, 29.55, 151.70, 0.18, 4.89, 1.82),
+            ("PRE ALPIN Wiesenflakes®","Agrobs", 9.77, 37.50, 115.91, 0.14, None, None),
+        ]:
+            conn.execute("""
+                UPDATE futtermittel SET
+                    kupfer_mg   = COALESCE(kupfer_mg,  ?),
+                    zink_mg     = COALESCE(zink_mg,    ?),
+                    mangan_mg   = COALESCE(mangan_mg,  ?),
+                    selen_mg    = COALESCE(selen_mg,   ?),
+                    lysin_g     = COALESCE(lysin_g,    ?),
+                    methionin_g = COALESCE(methionin_g,?)
+                WHERE name=? AND hersteller=?
+            """, (ku, zn, mn, se, ly, me, name, hersteller))
+
         # Testdatensätze bereinigen
         conn.execute("DELETE FROM futtermittel WHERE name LIKE '__TEST%'")
+        # Migration: Biotin-Werte für Rohstoffe ergänzen (waren alle 0)
+        # Quelle: DLG-Futterwerttabellen für Pferde
+        for (biotin_name, biotin_wert) in [
+            ("Hafer (gequetscht)",              250.0),
+            ("Gerste (gequetscht)",             100.0),
+            ("Weizen (gequetscht)",              80.0),
+            ("Sonnenblumenkerne (geschält)",     65.0),
+            ("Sonnenblumenkerne (ungeschält)",   50.0),
+            ("Leinsamen (geschrotet)",          150.0),
+            ("Futterhanf (Samen)",              100.0),
+            ("Karotten (frisch)",                25.0),
+        ]:
+            conn.execute(
+                "UPDATE futtermittel SET biotin_mcg = ? "
+                "WHERE name = ? AND (biotin_mcg IS NULL OR biotin_mcg = 0)",
+                (biotin_wert, biotin_name)
+            )
+        # Migration: Beta-Carotin-Konzentration (12/2026: NRC 400 IE/mg statt 555)
+        conn.execute(
+            "UPDATE supplement_katalog "
+            "SET konzentration_je_kg = ?, hinweis = ? "
+            "WHERE name = ?",
+            (
+                40_000_000.0,
+                (
+                    "D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. "
+                    "Umrechnung NRC 2007: 1 mg BC = 400 IE Vitamin A (Pferd) → "
+                    "40.000 IE/g = 40.000.000 IE/kg. (Früher 555 IE/mg – für "
+                    "Pferde nicht belegt.) Vorstufe: Pferd wandelt nach Bedarf "
+                    "um → kein Überdosierungsrisiko bei gesunder Leber."
+                ),
+                "Vitamin A (Beta-Carotin, 10% Pulver)",
+            )
+        )
+        # Duplikat-Bereinigung: Rapsöl (hersteller IS NULL) — entstand durch _exists()-Bug
+        conn.execute("""
+            DELETE FROM futtermittel
+            WHERE name='Rapsöl' AND hersteller IS NULL
+            AND id NOT IN (
+                SELECT MIN(id) FROM futtermittel
+                WHERE name='Rapsöl' AND hersteller IS NULL
+            )
+        """)
         _seed_stammdaten(conn)
         _seed_markenfuttermittel(conn)
         _seed_supplement_katalog(conn)           # Erstbefüllung
         _migrate_supplement_katalog(conn)        # Neue Einträge in bestehende DBs einpflegen
+        _migrate_fm_ts_bezug(conn)               # FM-Etikettwerte → TS (12/2026)
+        _aktualisiere_alle_mischfutter(conn)     # Mischungen aus Komponenten neu rechnen
         conn.commit()
 
 
@@ -71,8 +217,13 @@ NAEHR_FELDER = [
     "calcium_g", "phosphor_g", "magnesium_g", "natrium_g", "kalium_g",
     "eisen_mg", "kupfer_mg", "zink_mg", "mangan_mg", "selen_mg",
     "jod_mg", "kobalt_mg", "vit_a_ie", "vit_d_ie", "vit_e_mg",
-    "vit_b1_mg", "biotin_mcg",
+    "vit_b1_mg", "biotin_mcg", "pcv_xp_pct",
 ]
+
+
+# Felder, die in einer Mischung nur berechnet werden, wenn ALLE Komponenten
+# einen Wert haben. Sonst wird ein Teilwert als scheinbarer Mangel angezeigt.
+MISCH_FELDER_NUR_VOLLSTAENDIG = ("lysin_g", "methionin_g", "pcv_xp_pct")
 
 
 def berechne_misch_naehrstoffe(komponenten: list) -> dict:
@@ -85,10 +236,13 @@ def berechne_misch_naehrstoffe(komponenten: list) -> dict:
     if not komponenten:
         return {}
 
-    # TS-kg pro Komponente
+    # TS-kg pro Komponente (Wassergehalt 0 % – z. B. Öl – ist ein gültiger Wert
+    # und darf nicht durch den Standard 12 % ersetzt werden)
     dm_kg = []
     for fm, kg in komponenten:
-        wasser = fm.get("wassergehalt_pct") or 12.0
+        wasser = fm.get("wassergehalt_pct")
+        if wasser is None:
+            wasser = 12.0
         dm_kg.append(kg * (1.0 - wasser / 100.0))
 
     total_dm = sum(dm_kg)
@@ -104,6 +258,13 @@ def berechne_misch_naehrstoffe(komponenten: list) -> dict:
         ) / total_dm
         result[feld] = wert  # 0.0 wenn keine der Komponenten den Wert hat
 
+    # Aminosäuren: fehlt der Wert bei einer Komponente mit TS-Anteil, ist der
+    # gewichtete Mittelwert nicht aussagekräftig (fehlend ≠ 0) → None.
+    for feld in MISCH_FELDER_NUR_VOLLSTAENDIG:
+        if any(fm.get(feld) is None and dm > 0
+               for (fm, _), dm in zip(komponenten, dm_kg)):
+            result[feld] = None
+
     # NSC = Stärke + Zucker
     result["nsc_pct"] = (result.get("staerke_pct") or 0) + (result.get("zucker_pct") or 0)
 
@@ -111,6 +272,97 @@ def berechne_misch_naehrstoffe(komponenten: list) -> dict:
     result["wassergehalt_pct"] = (1.0 - total_dm / total_fm) * 100.0 if total_fm > 0 else 12.0
     result["_anteil_gesamt_kg"] = total_fm
     return result
+
+
+# Nährstofffelder, die je kg TS gespeichert werden (ohne Wassergehalt)
+TS_NAEHR_FELDER = NAEHR_FELDER + ["nsc_pct"]
+
+# Datensätze, die nachweislich mit Etikettwerten (je kg Frischmasse / OS)
+# statt je kg TS erfasst wurden. Erkennung über Name + Etikett-Rohprotein,
+# damit eine bereits korrigierte oder manuell geänderte Zeile nicht
+# erneut umgerechnet wird.
+#   WES Sensitive Bodyguard: Etikett 49000026 (PDF 05.03.2026) RP 35 %,
+#   Lysin 6,3 %, Methionin 2,2 % – genau diese Werte stehen in der DB.
+_FM_ERFASSTE_EINTRAEGE = [
+    # (name, rohprotein_pct lt. Etikett, lysin_g lt. Etikett)
+    ("WES Sensitive Bodyguard", 35.0, 63.0),
+]
+_FM_TS_HINWEIS = " | auf TS umgerechnet (Etikett FM ÷ (1 − Wasser)), 12/2026"
+
+
+def fm_zu_ts(werte: dict, wassergehalt_pct: float) -> dict:
+    """Rechnet Nährwerte von 'je kg FM' (Etikett) auf 'je kg TS' um.
+
+    Gilt für alle Nährstofffelder inkl. Energie (MJ/kg auf dem Etikett sind
+    ebenfalls je kg FM). Fehlende Werte (None) bleiben None.
+    """
+    ts_anteil = 1.0 - (wassergehalt_pct or 0.0) / 100.0
+    if ts_anteil <= 0:
+        raise ValueError("Wassergehalt muss unter 100 % liegen")
+    return {k: (None if v is None else v / ts_anteil) for k, v in werte.items()}
+
+
+def _migrate_fm_ts_bezug(conn: sqlite3.Connection):
+    """Korrigiert Futtermittel, deren Etikettwerte (FM) als TS-Werte gespeichert
+    wurden. Ohne Korrektur werden sie mit TS-kg multipliziert und dadurch um
+    den Wasseranteil (bei 12 % Wasser: −12 %) unterschätzt."""
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    for name, rp_fm, lys_fm in _FM_ERFASSTE_EINTRAEGE:
+        rows = cur.execute(
+            "SELECT * FROM futtermittel WHERE name=? AND rohprotein_pct=? "
+            "AND lysin_g=?", (name, rp_fm, lys_fm)).fetchall()
+        for row in rows:
+            row = dict(row)
+            if _FM_TS_HINWEIS.strip(" |") in (row.get("quelle") or ""):
+                continue
+            wasser = row.get("wassergehalt_pct")
+            if wasser is None:
+                wasser = 12.0
+            neu = fm_zu_ts({f: row.get(f) for f in TS_NAEHR_FELDER}, wasser)
+            setz = ", ".join(f"{f}=?" for f in neu)
+            conn.execute(
+                f"UPDATE futtermittel SET {setz}, quelle=?, aenderungsdatum=? "
+                f"WHERE id=?",
+                [*neu.values(), (row.get("quelle") or "") + _FM_TS_HINWEIS,
+                 datetime.now().isoformat(), row["id"]])
+
+
+def _aktualisiere_alle_mischfutter(conn: sqlite3.Connection):
+    """Rechnet gespeicherte Eigenmischungen aus ihren aktuellen Komponenten neu.
+
+    Die Nährwerte einer Mischung werden beim Speichern fest in 'futtermittel'
+    abgelegt. Ändern sich Komponenten (Korrektur, neue Herstellerwerte),
+    bleibt die Mischung sonst auf dem alten Stand.
+    """
+    misch_ids = [r[0] for r in conn.execute(
+        "SELECT DISTINCT misch_fm_id FROM mischfuttermittel_komponenten")]
+    cur = conn.cursor()
+    cur.row_factory = sqlite3.Row
+    for misch_id in misch_ids:
+        komp = cur.execute(
+            "SELECT f.*, mk.anteil_kg AS _anteil FROM mischfuttermittel_komponenten mk "
+            "JOIN futtermittel f ON f.id = mk.komponente_fm_id "
+            "WHERE mk.misch_fm_id=? ORDER BY mk.sort_order", (misch_id,)).fetchall()
+        komponenten = [(dict(r), r["_anteil"]) for r in komp]
+        naehr = berechne_misch_naehrstoffe(komponenten)
+        if not naehr:
+            continue
+        werte = {f: (naehr.get(f) if naehr.get(f) else None) for f in TS_NAEHR_FELDER}
+        werte["wassergehalt_pct"] = naehr["wassergehalt_pct"]
+        alt = conn.execute(
+            f"SELECT {', '.join(werte)} FROM futtermittel WHERE id=?",
+            (misch_id,)).fetchone()
+        if alt is None:
+            continue
+        geaendert = any(
+            (a is None) != (n is None) or (a is not None and abs(a - n) > 1e-9)
+            for a, n in zip(tuple(alt), werte.values()))
+        if geaendert:
+            setz = ", ".join(f"{f}=?" for f in werte)
+            conn.execute(
+                f"UPDATE futtermittel SET {setz}, aenderungsdatum=? WHERE id=?",
+                [*werte.values(), datetime.now().isoformat(), misch_id])
 
 
 def speichere_mischfutter(misch_fm_id: int, komponenten: list) -> None:
@@ -254,6 +506,9 @@ def _create_tables(conn: sqlite3.Connection):
         id              INTEGER PRIMARY KEY AUTOINCREMENT,
         pferd_id        INTEGER NOT NULL REFERENCES pferde(id) ON DELETE CASCADE,
         bezeichnung     TEXT NOT NULL,
+        status          TEXT NOT NULL DEFAULT 'Ist',
+        vorgaenger_id   INTEGER REFERENCES rationen(id),
+        kommentar       TEXT,
         erstellt_am     TEXT DEFAULT (datetime('now')),
         geaendert_am    TEXT DEFAULT (datetime('now')),
         notiz           TEXT,
@@ -325,6 +580,18 @@ def _create_tables(conn: sqlite3.Connection):
     );
 
     -- ============================================================
+    -- RATIONS-VERLAUF (Snapshots bei Schema-Speicherung)
+    -- ============================================================
+    CREATE TABLE IF NOT EXISTS rations_verlauf (
+        id          INTEGER PRIMARY KEY AUTOINCREMENT,
+        pferd_id    INTEGER NOT NULL REFERENCES pferde(id) ON DELETE CASCADE,
+        saison      TEXT DEFAULT 'Ganzjahr',
+        datum       TEXT NOT NULL DEFAULT (datetime('now')),
+        kommentar   TEXT,
+        snapshot    TEXT NOT NULL
+    );
+
+    -- ============================================================
     -- OPTIMIERUNGSVARIANTEN
     -- ============================================================
     CREATE TABLE IF NOT EXISTS optimierungs_variante (
@@ -350,6 +617,25 @@ def _create_tables(conn: sqlite3.Connection):
         sort_order          INTEGER DEFAULT 0
     );
     """)
+
+
+def _migrate_gedaempftes_heu(conn: sqlite3.Connection):
+    """Stellt sicher, dass gedämpftes Heu in heu_qualitaet vorhanden ist."""
+    bezeichnung = "Mäßig – 2. Schnitt, gedämpft (COPD)"
+    existing = conn.execute(
+        "SELECT id FROM heu_qualitaet WHERE bezeichnung=?", (bezeichnung,)
+    ).fetchone()
+    if not existing:
+        conn.execute(
+            """INSERT INTO heu_qualitaet
+               (bezeichnung, energie_min, energie_max, rp_min_pct, rp_max_pct,
+                zucker_staerke_max_pct, beschreibung)
+               VALUES (?,?,?,?,?,?,?)""",
+            (bezeichnung, 8.0, 8.5, 10.0, 13.0, 10.1,
+             "2. Schnitt, mäßige Qualität, 30 Min. gedämpft (Dampferzeuger von unten). "
+             "Staub und Schimmelsporen >99% reduziert. Mineralstoffe erhalten. "
+             "Menge trocken (vor dem Dämpfen) eingeben.")
+        )
 
 
 def _seed_stammdaten(conn: sqlite3.Connection):
@@ -457,11 +743,17 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
      Rohstoffe:          Rapsöl
     """
 
-    def _exists(name: str, hersteller: str) -> bool:
-        row = conn.execute(
-            "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
-            (name, hersteller)
-        ).fetchone()
+    def _exists(name: str, hersteller) -> bool:
+        if hersteller is None:
+            row = conn.execute(
+                "SELECT id FROM futtermittel WHERE name=? AND hersteller IS NULL LIMIT 1",
+                (name,)
+            ).fetchone()
+        else:
+            row = conn.execute(
+                "SELECT id FROM futtermittel WHERE name=? AND hersteller=? LIMIT 1",
+                (name, hersteller)
+            ).fetchone()
         return row is not None
 
     jetzt = datetime.now().isoformat()
@@ -744,6 +1036,196 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
             conn.execute(INSERT_SQL, eintrag)
 
     # ==================================================================
+    # ST. HIPPOLYT / WES – Verifizierte Nährstoffe (März 2026)
+    #   Quelle: louven-shop.de, futterkonzept.de, equiva.com, herrnmuehle-shop.com
+    #   Alle Werte je kg TS (OS-Angaben ÷ 0,88 für Futter / ÷ 0,95 für Mineralfutter)
+    # ==================================================================
+    hippolyt_neu = [
+
+        # ---- WES All in One -------------------------------------------
+        # OS: ME 9,2 | RP 20 | Fett 9,4 | RF 13,5 | Stk 3,0 | Zuk 4,5
+        #     Ca 4 | P 6,5 | Mg 8 | Na 6 | Fe 140 | Cu 150 | Zn 1800 | Mn 1100
+        #     VitA 20000 | VitD 1000 | VitE 4000 | B1 150 | Biotin 20000
+        # Getreide-/melassefrei; Muskelaufbau inkl. Mineralien; ~200 g/100 kg KGW
+        ("WES All in One", "St. Hippolyt", "Ergaenzungsfutter", "Ergänzungsmüsli", 12.0,
+         10.45, 22.73, 20.45,  9.09,
+         10.68, 15.34,  3.41,  5.11,  8.52,
+          4.55,  7.39,  9.09,  6.82, None,
+          159.0, 170.0, 2045.0, 1250.0, None, None,
+         22727.0, 1136.0, 4545.0, 170.0, 22727.0,
+         "Herstellerangabe louven-shop.de / futterkonzept.de 03/2026"),
+
+        # ---- WES Bodyguard -------------------------------------------
+        # OS: ME 10 | RP 37 | Fett 9,7 | RF 4,3 | Stk 0,5 | Zuk 1,1
+        #     Ca 3 | P 12 | Mg 20 | Na 10 | Fe 630
+        #     VitA 78000 | VitD 5800 | VitE 16000 | B1 800 | Biotin 50000
+        # ACHTUNG: nicht mit WES Sensitive Bodyguard verwechseln (anderes Produkt!)
+        # Protein 42 %! Nur in kleinen Mengen füttern (50–100 g/Tag)
+        ("WES Bodyguard", "St. Hippolyt", "Ergaenzungsfutter", "Mineralergänzung", 12.0,
+         11.36, 42.05, 65.91, 22.73,
+         11.02,  4.89,  0.57,  1.25,  1.82,
+          3.41, 13.64, 22.73, 11.36, None,
+          716.0, None, None, None, None, None,
+         88636.0, 6591.0, 18182.0, 909.0, 56818.0,
+         "Herstellerangabe louven-shop.de 03/2026"),
+
+        # ---- Gemüse-Kräuter-Mineralien --------------------------------
+        # OS: RP 4,5 | Fett 6 | RF 5,6 | Stk 4,3 | Zuk 2,2
+        #     Ca 160 | P 26 | Mg 23 | Na 39
+        #     VitA 260000 | VitD 29000 | VitE 5300 | B1 255 | Biotin 4700
+        # Mineralfutter Zucht/Aufzucht; hoher Ca-Gehalt (Seealgenkalk);
+        # 50–80 g/Tag Großpferd
+        ("Gemüse-Kräuter-Mineralien", "St. Hippolyt", "Mineralfutter", "Mineral", 5.0,
+         None, 4.74, None, None,
+          6.32,  5.89,  4.53,  2.32,  6.84,
+         168.42, 27.37, 24.21, 41.05, None,
+         None, None, None, None, None, None,
+         273684.0, 30526.0, 5579.0, 268.0, 4947.0,
+         "Herstellerangabe equiva.com / pferdhundkatz.com 03/2026"),
+
+        # ---- WES Basic Crunch Pellet ----------------------------------
+        # OS: ME 8 | RP 20 | Fett 8,5 | RF 21,8 | Stk 4,7 | Zuk 3,8
+        #     Ca 4 | P 4,5 | Mg 3 | Na 2,4 | Lysin 5 | Meth 2
+        # Getreide-/melassefreies Protein-Pellet; 200 g/100 kg KGW/Tag
+        ("WES Basic Crunch Pellet", "St. Hippolyt", "Ergaenzungsfutter", "Pellet", 12.0,
+          9.09, 22.73,  5.68,  2.27,
+          9.66, 24.77,  5.34,  4.32,  9.66,
+          4.55,  5.11,  3.41,  2.73, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe futterkonzept.de / herrnmuehle-shop.com 03/2026"),
+
+        # ---- WES Gastro Beet -----------------------------------------
+        # OS: ME 10 | RP 11 | Fett 10 | RF 16 | Stk 4 | Zuk 5
+        #     Ca 6 | P 2 | Mg 2 | Na 5 | Lysin 6 | Meth 2
+        # Rüben-/Lein-basiert; Magen-Darm-Auffütterung; 200–400 g/Tag
+        ("WES Gastro Beet", "St. Hippolyt", "Ergaenzungsfutter", "Mash", 12.0,
+         11.36, 12.50,  6.82,  2.27,
+         11.36, 18.18,  4.55,  5.68, 10.23,
+          6.82,  2.27,  2.27,  5.68, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe herrnmuehle-shop.com 03/2026"),
+
+        # ---- Sorbinum Mineral ----------------------------------------
+        # OS: RP 6,4 | Fett 5,5 | RF 2,5 | Ca 150 | P 30 | Mg 25 | Na 43
+        #     VitA 100000
+        # Klassisches Mineralfutter mit Seealgenkalk + Sorbinsäure;
+        # 40–100 g/Tag Großpferd
+        ("Sorbinum Mineral", "St. Hippolyt", "Mineralfutter", "Mineral", 5.0,
+         None,  6.74, None, None,
+          5.79,  2.63, None, None, None,
+         157.9, 31.6,  26.3, 45.3, None,
+         None, None, None, None, None, None,
+         105263.0, None, None, None, None,
+         "Herstellerangabe equusvitalis.de 03/2026"),
+    ]
+
+    for eintrag in hippolyt_neu:
+        if not _exists(eintrag[0], eintrag[1]):
+            conn.execute(INSERT_SQL, eintrag)
+
+    # ==================================================================
+    # STARHORSE – Verifizierte Nährstoffe (März 2026)
+    #   Quelle: starhorse.at / alphahorse.at / shop.starhorse.at
+    #   Alle Werte je kg TS (OS ÷ 0,88 für Futter / ÷ 0,95 für Mineralfutter)
+    # ==================================================================
+    starhorse = [
+
+        # ---- Golden Natur Müsli (getreidefrei) -----------------------
+        # OS: ME 7,9 | RP 17,4 | Fett 9,3 | RF 14,5 | Stk 2,24 | Zuk 6,21
+        #     Ca 9 | P 4 | Mg 4 | Na 1 | K 14 | Se 0,4 | J 1
+        # Getreide-/melassefrei; KEIN Vitaminzusatz (nur Bentonit+Kieselgur);
+        # bis 2 kg/Tag; NSC 9,6 % – auch für EMS geeignet
+        ("Golden Natur Müsli", "Starhorse", "Kraftfutter", "Müsli", 12.0,
+          8.98, 19.77, None, None,
+         10.57, 16.48,  2.55,  7.06,  9.61,
+         10.23,  4.55,  4.55,  1.14, 15.91,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Golden Nature's Matrix ----------------------------------
+        # OS: Grundnährstoffe k.A. | Fe 42 | Cu 12 | Zn 81 | Mn 44
+        #     Se 0,4 | J 1 | VitA 12500 | VitD 1250 | VitE 75
+        #     B1 1 | Biotin 750 (µg)
+        # Getreidehaltig (melassefrei); Sport/Freizeit;
+        # 0,4–0,9 kg/100 kg KGW/Tag
+        ("Golden Nature's Matrix", "Starhorse", "Kraftfutter", "Müsli", 12.0,
+         None, None, None, None,
+         None, None, None, None, None,
+         None, None, None, None, None,
+          47.7,  13.6,  92.0,  50.0,  0.45,  1.14,
+         14205.0, 1420.0, 85.0, 1.14, 852.0,
+         "Herstellerangabe starhorse.at / alphahorse.at 03/2026"),
+
+        # ---- Mineralstoff Organic ------------------------------------
+        # OS: RP 10 | Fett 4,7 | RF 7,3 | Ca 89 | P 36 | Na 10
+        #     Fe 2000 | Cu 1200 | Zn 6000 | Mn 7000 | Se 9 | J 6
+        #     VitE 5000 | B1 300 | Biotin 10000 | Lysin 5 | Meth 70
+        # Organische Chelat-Spurenelemente; zuckerfrei; 30–50 g/Tag Großpferd
+        ("Mineralstoff Organic", "Starhorse", "Mineralfutter", "Mineral", 5.0,
+         None, 10.53, 5.26, 73.68,
+          4.95,  7.68, None, None, None,
+         93.68, 37.89, None, 10.53, None,
+         2105.0, 1263.0, 6316.0, 7368.0,  9.47,  6.32,
+         None, None, 5263.0, 316.0, 10526.0,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Mineralstoff Classic ------------------------------------
+        # OS: Ca 90 | P 10 | Mg 10 | Na 40
+        #     Fe 2300 | Cu 1100 | Zn 5650 | Mn 5200 | Se 20
+        # Konventionelles Mineralfutter; ~50 g/Tag Großpferd
+        ("Mineralstoff Classic", "Starhorse", "Mineralfutter", "Mineral", 5.0,
+         None, None, None, None,
+         None, None, None, None, None,
+         94.74, 10.53, 10.53, 42.11, None,
+         2421.0, 1158.0, 5947.0, 5474.0, 21.05, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Magen Stabil --------------------------------------------
+        # OS: RP 10,8 | Fett 9 | RF 5,2 | Ca 40 | P 3 | Mg 17 | Na 41
+        # Algenkalk + Lein + Flohsamenschalen; 40 g/Tag Großpferd
+        # Ca extrem hoch (Algenkalk!) – nicht mit anderer Ca-Quelle kombinieren
+        ("Magen Stabil", "Starhorse", "Ergaenzungsfutter", "Ergänzungsfutter", 12.0,
+         None, 12.27, None, None,
+         10.23,  5.91, None, None, None,
+         45.45,  3.41, 19.32, 46.59, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+
+        # ---- Vitalmix ------------------------------------------------
+        # OS: RP 10,64 | Fett 7,28 | RF 2,86 | Ca 11,2 | P 8,1 | Na 8
+        # Allround-Vitalstoff mit Aminosäuren, Enzymen, Kräutern;
+        # ~50 g/Tag
+        ("Vitalmix", "Starhorse", "Ergaenzungsfutter", "Ergänzungsfutter", 12.0,
+         None, 12.09, None, None,
+          8.27,  3.25, None, None, None,
+         12.73,  9.20, None,  9.09, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe shop.starhorse.at 03/2026"),
+
+        # ---- Immunium³ -----------------------------------------------
+        # OS: RP 9,4 | Fett 3,7 | RF 13,4 | Na 1,5
+        # Dolomit + Traubenkernmehl + Braunhirse; ~50 g/Tag;
+        # Immunsystem + Antioxidantien
+        ("Immunium³", "Starhorse", "Ergaenzungsfutter", "Ergänzungsfutter", 12.0,
+         None, 10.68, None, None,
+          4.20, 15.23, None, None, None,
+         None, None, None,  1.70, None,
+         None, None, None, None, None, None,
+         None, None, None, None, None,
+         "Herstellerangabe starhorse.at 03/2026"),
+    ]
+
+    for eintrag in starhorse:
+        if not _exists(eintrag[0], eintrag[1]):
+            conn.execute(INSERT_SQL, eintrag)
+
+    # ==================================================================
     # ROHSTOFFE (Öle / Fette)
     # ==================================================================
     oele = [
@@ -762,6 +1244,25 @@ def _seed_markenfuttermittel(conn: sqlite3.Connection):
         if not _exists(eintrag[0], eintrag[1]):
             conn.execute(INSERT_SQL, eintrag)
 
+    # ==================================================================
+    # FEHLENDE ROHSTOFFE (nachträglich ergänzt – waren bei DB-Ersterstellung
+    # noch nicht im Seeding; _exists() verhindert Duplikate)
+    # ==================================================================
+    if not _exists("Sonnenblumenkerne (ungeschält)", None):
+        conn.execute(INSERT_SQL, (
+            # name, hersteller, kategorie, typ, wasser%
+            "Sonnenblumenkerne (ungeschält)", None, "Rohstoff", "Ölsaat", 8.0,
+            # energie, rp%, lysin, meth, fett%, faser%, stärke%, zucker%, nsc%
+            14.0, 15.0, 5.0, 3.5, 30.0, 27.0, 3.0, 2.0, 5.0,
+            # Ca, P, Mg, Na, K
+            3.0, 5.5, 3.5, 0.3, 7.5,
+            # Fe, Cu, Zn, Mn, Se, J
+            50, 15, 45, 20, 0.05, 0.05,
+            # VitA, VitD, VitE, B1, Biotin
+            0, 0, 25.0, 1.5, 50.0,
+            "DLG-Futterwerttabelle",
+        ))
+
 
 # ---------------------------------------------------------------------------
 # Vollständige Supplement-Einträge (organisch bevorzugt, anorganisch als Option)
@@ -776,10 +1277,11 @@ _ALLE_SUPPLEMENTE = [
 
     # ── Selen ──
     ("Selenomethionin (Reinsubstanz, 99%)", "Spurenelement", "selen_mg", "mg",
-     320_000.0, 3.0, 1,
-     "L-Selenomethionin; org. Se-Form; Se-Gehalt ~32%; höchste Bioverfügbarkeit (>90%); "
-     "wird in Muskelprotein eingebaut (Selenprotein P). GfE: 0,1–0,2 mg Se/kg KGW/Tag optimal. "
-     "Einzige org. Se-Form, die §11 FuttMVV erfüllt. BEVORZUGT bei empfindlichen Pferden."),
+     398_700.0, 3.0, 1,
+     "L-Selenomethionin (C₅H₁₁NO₂Se); org. Se-Form; Se-Gehalt 40,3 % (stöchiometrisch); "
+     "höchste Bioverfügbarkeit (>90%); wird in Muskelprotein eingebaut. "
+     "Bedarf ca. 0,1 mg Se/kg TS der Ration (NRC 2007) ≈ 1 mg/Tag bei 500 kg. "
+     "BEVORZUGT bei empfindlichen Pferden."),
     ("Selenhefe (organisch, 0,2% Se)", "Spurenelement", "selen_mg", "mg",
      2_000.0, 3.0, 1,
      "Selenreiche Backhefe; enthält Selenomethionin und andere org. Se-Verbindungen; "
@@ -787,9 +1289,9 @@ _ALLE_SUPPLEMENTE = [
      "Konzentration kann je nach Produkt 0,1–0,4% Se variieren – Etikett prüfen!"),
     ("Natriumselenit (97%, anorganisch)", "Spurenelement", "selen_mg", "mg",
      440_000.0, 3.0, 0,
-     "NaSeO₃; Se-Gehalt ~45%; anorganisch; schnell verfügbar aber schlechtere Retention. "
+     "Na₂SeO₃; Se-Gehalt ~45%; anorganisch; schnell verfügbar aber schlechtere Retention. "
      "Kann in höheren Dosierungen prooxidativ wirken. Nur wenn org. Formen nicht verfügbar. "
-     "Toxische Breite eng: Bedarf ~2 mg/Tag, toxisch ab ~3–5 mg/Tag bei 500 kg Pferd."),
+     "Bedarf ca. 1 mg/Tag (500 kg); chronisch toxisch ab ca. 2 mg/kg TS (≈ 20 mg/Tag, NRC 2007)."),
     ("Natriumselenat (anorganisch)", "Spurenelement", "selen_mg", "mg",
      415_000.0, 3.0, 0,
      "Na₂SeO₄; höhere intestinale Absorption als Selenit, aber noch anorganisch. "
@@ -893,10 +1395,13 @@ _ALLE_SUPPLEMENTE = [
 
     # ── Vitamin A ──
     ("Vitamin A (Beta-Carotin, 10% Pulver)", "Vitamin", "vit_a_ie", "IE",
-     600_000.0, 30_000.0, 1,
-     "Beta-Carotin als Vorstufe; wird vom Pferd bei Bedarf in Vit. A umgewandelt → "
-     "kein Überdosierungsrisiko bei gesunder Leber! 10% = 100mg BC/g → ~10.000 IE/g. "
-     "Natürliche Quelle: Frischgras/Karotten. Bei Stallhaltung oft mangelhaft."),
+     40_000_000.0, 30_000.0, 1,
+     "D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. "
+     "Umrechnung NRC 2007: 1 mg BC = 400 IE Vitamin A (Pferd) → 40.000 IE/g "
+     "= 40.000.000 IE/kg. (Früher 555 IE/mg – für Pferde nicht belegt.) "
+     "Vorstufe: Pferd wandelt nach Bedarf um → kein "
+     "Überdosierungsrisiko bei gesunder Leber. "
+     "GfE: 44 IE/kg KGW/Tag; Freilandpferde meist ausreichend versorgt."),
     ("Vitamin A (Retinylacetat, 500.000 IE/g)", "Vitamin", "vit_a_ie", "IE",
      500_000_000.0, 30_000.0, 0,
      "Retinylacetat; synthetisch; direkte Vit. A-Form. GfE: 60 IE/kg KGW/Tag. "
@@ -916,7 +1421,7 @@ _ALLE_SUPPLEMENTE = [
      "Thiamin-HCl; wasserlöslich, keine bekannte Toxizität. "
      "Bei Stress, Schilfrohr-Fütterung (Goitrogene) oder Aderlassfarn-Vergiftung erhöhter Bedarf. "
      "Fördert Nervenfunktion, Kohlenhydratstoffwechsel."),
-    ("Vitamin B2 (Riboflavin 98%)", "Vitamin", "vit_b1_mg", "mg",
+    ("Vitamin B2 (Riboflavin 98%)", "Vitamin", "vit_b2_mg", "mg",
      980_000.0, 100.0, 0,
      "Riboflavin; Energiestoffwechsel, Antioxidans-System (FAD). "
      "Meist ausreichend über Heu/Grünfutter gedeckt."),
@@ -951,10 +1456,11 @@ _ALLE_SUPPLEMENTE = [
      990.0, 20.0, 1,
      "Threonin; drittlimitierende AS; wichtig für Mucin-Produktion (Darmschleimhaut), "
      "Immunsystem, Kollagensynthese. Besonders relevant bei hohem Grasanteil."),
-    ("L-Tryptophan (98%)", "Aminosäure", "lysin_g", "g",
+    ("L-Tryptophan (98%)", "Aminosäure", "tryptophan_g", "g",
      980.0, 5.0, 1,
      "Tryptophan; Serotoninvorstufe; calming-Effekt bei nervösen Pferden (umstritten). "
-     "Hinweis: Keine eigene DB-Spalte → wir erfassen es unter lysin_g als Orientierung. "
+     "Hinweis: Keine eigene Rationsspalte → wird in der Bilanz NICHT mitgerechnet "
+     "(früher fälschlich als Lysin gezählt). "
      "Cave: Einzelne Studien zeigen nur marginale Effekte auf Stressverhalten."),
 
     # ══════════════════════════════════════════════════════
@@ -1000,9 +1506,9 @@ _ALLE_SUPPLEMENTE = [
      "Ratio beachten: Ca:P sollte ≥ 1,5:1 bleiben."),
 
     # ── Phosphor ──
-    ("Monokaliumphosphat (28% P)", "Makromineral", "phosphor_g", "g",
-     280.0, 40.0, 0,
-     "KH₂PO₄; 28% P; gut löslich; selten nötig (Heu meist P-ärmer als Ca, daher häufiger "
+    ("Monokaliumphosphat (22,8% P)", "Makromineral", "phosphor_g", "g",
+     227.6, 40.0, 0,
+     "KH₂PO₄; 22,8% P, 28,7% K (stöchiometrisch); gut löslich; selten nötig (Heu meist P-ärmer als Ca, daher häufiger "
      "Ca supplementiert). Nur bei nachgewiesenem P-Defizit AND normalem Ca-Status einsetzen."),
 
     # ── Natrium ──
@@ -1020,12 +1526,12 @@ _ALLE_SUPPLEMENTE = [
     # ══════════════════════════════════════════════════════
 
     ("Leinöl kalt gepresst (omega-3-reich)", "Fettsäure", "rohfett_g", "g",
-     9000.0, 200.0, 1,
+     999.0, 200.0, 1,
      "Reichste ALA-Quelle (Alpha-Linolensäure = pflanzl. Omega-3); "
      "Anti-inflammatorisch, gut für Fellqualität, Hufhorn, Darmschleimhaut. "
      "30–100 ml/Tag praxisüblich (entspr. 27–90 g Fett). Täglich frisch verwenden."),
     ("Hanföl kalt gepresst (omega-3-/-6-balanced)", "Fettsäure", "rohfett_g", "g",
-     9000.0, 200.0, 1,
+     999.0, 200.0, 1,
      "Günstigstes Omega-3:Omega-6-Verhältnis aller Pflanzenöle (~3:1). "
      "Enthält GLA (Gamma-Linolensäure); entzündungshemmend. Cave: THC-Spuren möglich "
      "(EU-konformes Industriehanf <0,2% THC)."),
@@ -1041,7 +1547,34 @@ def _seed_supplement_katalog(conn: sqlite3.Connection):
 
 def _migrate_supplement_katalog(conn: sqlite3.Connection):
     """Fügt neue Einträge in bestehende DBs ein, ohne vorhandene zu duplizieren."""
+    _korrigiere_supplement_katalog_2026_12(conn)
     _insert_supplemente(conn, _ALLE_SUPPLEMENTE)
+
+
+def _korrigiere_supplement_katalog_2026_12(conn: sqlite3.Connection):
+    """Plausibilitätscheck 12/2026: Katalogfehler in bestehenden DBs korrigieren.
+    Idempotent; vorhandene Einträge werden über den Namen gefunden und mit den
+    Werten aus _ALLE_SUPPLEMENTE überschrieben (Feld, Konzentration, Hinweis)."""
+    # Umbenennung zuerst, damit der Seed keinen Doppeleintrag anlegt
+    alt, neu = "Monokaliumphosphat (28% P)", "Monokaliumphosphat (22,8% P)"
+    if not conn.execute("SELECT 1 FROM supplement_katalog WHERE name=?", (neu,)).fetchone():
+        conn.execute("UPDATE supplement_katalog SET name=? WHERE name=?", (neu, alt))
+    korrigiert = {
+        "Selenomethionin (Reinsubstanz, 99%)",
+        "Natriumselenit (97%, anorganisch)",
+        "Vitamin B2 (Riboflavin 98%)",
+        "L-Tryptophan (98%)",
+        "Monokaliumphosphat (22,8% P)",
+        "Leinöl kalt gepresst (omega-3-reich)",
+        "Hanföl kalt gepresst (omega-3-/-6-balanced)",
+    }
+    for name, _typ, feld, _einh, konz, _maxd, _bev, hinweis in _ALLE_SUPPLEMENTE:
+        if name in korrigiert:
+            conn.execute(
+                "UPDATE supplement_katalog SET naehr_feld=?, konzentration_je_kg=?, "
+                "hinweis=? WHERE name=?",
+                (feld, konz, hinweis, name),
+            )
 
 
 def _insert_supplemente(conn: sqlite3.Connection, eintraege: list):
@@ -1101,7 +1634,7 @@ def speichere_supplement(daten: dict) -> int:
                 UPDATE supplement_katalog
                    SET name=?, typ=?, naehr_feld=?, einheit=?,
                        konzentration_je_kg=?, max_tagesdosis_einheit=?,
-                       bevorzugt=?, hinweis=?, quelle=?
+                       bevorzugt=?, hinweis=?, quelle=?, preis_pro_kg=?
                  WHERE id=?
                 """,
                 (
@@ -1109,6 +1642,7 @@ def speichere_supplement(daten: dict) -> int:
                     daten["konzentration_je_kg"], daten.get("max_tagesdosis_einheit"),
                     daten.get("bevorzugt", 0), daten.get("hinweis"),
                     daten.get("quelle", "Eigene Eingabe"),
+                    daten.get("preis_pro_kg") or 0.0,
                     daten["id"],
                 ),
             )
@@ -1118,14 +1652,15 @@ def speichere_supplement(daten: dict) -> int:
                 """
                 INSERT INTO supplement_katalog
                        (name, typ, naehr_feld, einheit, konzentration_je_kg,
-                        max_tagesdosis_einheit, bevorzugt, hinweis, quelle)
-                VALUES (?,?,?,?,?,?,?,?,?)
+                        max_tagesdosis_einheit, bevorzugt, hinweis, quelle, preis_pro_kg)
+                VALUES (?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     daten["name"], daten["typ"], daten["naehr_feld"], daten["einheit"],
                     daten["konzentration_je_kg"], daten.get("max_tagesdosis_einheit"),
                     daten.get("bevorzugt", 0), daten.get("hinweis"),
                     daten.get("quelle", "Eigene Eingabe"),
+                    daten.get("preis_pro_kg") or 0.0,
                 ),
             )
             return cur.lastrowid
@@ -1219,6 +1754,57 @@ def loesche_variante(variante_id: int) -> None:
         )
 
 
+def ist_analyse_vollstaendig(row: dict) -> bool:
+    """Prüft ob die Kernfelder eines Futtermittels befüllt sind."""
+    PFLICHTFELDER = [
+        "energie_mj_me", "rohprotein_pct", "calcium_g",
+        "phosphor_g", "kupfer_mg", "zink_mg", "selen_mg",
+    ]
+    return all(row.get(f) is not None and row.get(f, 0) > 0
+               for f in PFLICHTFELDER)
+
+
+def dashboard_zaehler() -> dict:
+    """Gibt Zählwerte für das Dashboard zurück."""
+    with get_connection() as conn:
+        return {
+            "kunden": conn.execute("SELECT COUNT(*) FROM kunden").fetchone()[0],
+            "pferde": conn.execute("SELECT COUNT(*) FROM pferde").fetchone()[0],
+            "futter": conn.execute("SELECT COUNT(*) FROM futtermittel WHERE aktiv=1").fetchone()[0],
+            "rationen": conn.execute("SELECT COUNT(*) FROM rationen WHERE aktiv=1").fetchone()[0],
+        }
+
+
+def loesche_kunde(kunde_id: int) -> None:
+    """Löscht einen Kunden (und per CASCADE alle zugehörigen Pferde)."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM kunden WHERE id=?", (kunde_id,))
+
+
+def loesche_pferd(pferd_id: int) -> None:
+    """Löscht ein Pferd."""
+    with get_connection() as conn:
+        conn.execute("DELETE FROM pferde WHERE id=?", (pferd_id,))
+
+
+def deaktiviere_futtermittel(futtermittel_id: int) -> None:
+    """Deaktiviert ein Futtermittel (Soft-Delete, aktiv=0)."""
+    with get_connection() as conn:
+        conn.execute("UPDATE futtermittel SET aktiv=0 WHERE id=?", (futtermittel_id,))
+
+
+def alle_pferde_mit_kunden() -> list:
+    """Gibt alle Pferde mit Kundennamen zurück, sortiert nach Kunde, Pferd."""
+    with get_connection() as conn:
+        rows = conn.execute("""
+            SELECT p.*, k.name as kunden_name
+            FROM pferde p
+            JOIN kunden k ON p.kunde_id = k.id
+            ORDER BY k.name, p.name
+        """).fetchall()
+    return [dict(r) for r in rows]
+
+
 def alle_futtermittel(kategorie: str = None) -> list:
     with get_connection() as conn:
         if kategorie:
@@ -1258,26 +1844,37 @@ def speichere_ist_schema(pferd_id: int,
                          heu_menge_kg: float,
                          positionen: list,
                          heu_mahlzeiten: int = 2,
-                         heu_verlust_pct: float = 0.0) -> int:
+                         heu_verlust_pct: float = 0.0,
+                         saison: str = 'Ganzjahr',
+                         heu_preis_kg: float = 0.0,
+                         kommentar: str = "") -> int:
     """
-    Speichert die aktuelle Ration als 'Ist-Schema' für das Pferd (ersetzt evtl. vorhandenes).
+    Speichert das Ist-Schema für ein Pferd und eine Saison.
+    Altes Ist-Schema wird auf status='Archiv' gesetzt (nicht gelöscht).
     positionen: list of (futtermittel_id: int, menge_kg: float)
     Returns: neue ration_id
     """
     with get_connection() as conn:
-        # Altes Ist-Schema dieses Pferds entfernen
+        # Altes Ist dieser Saison archivieren (nicht löschen!)
         conn.execute(
-            "DELETE FROM rationen WHERE pferd_id=? AND bezeichnung='Ist-Schema'",
-            (pferd_id,))
+            "UPDATE rationen SET status='Archiv', geaendert_am=datetime('now') "
+            "WHERE pferd_id=? AND status='Ist' AND saison=?",
+            (pferd_id, saison)
+        )
         # Neues Schema anlegen
         cursor = conn.execute(
             """
-            INSERT INTO rationen (pferd_id, bezeichnung, heu_qualitaet_id, heu_menge_kg,
-                                  heu_mahlzeiten, heu_verlust_pct,
+            INSERT INTO rationen (pferd_id, bezeichnung, status, kommentar,
+                                  heu_qualitaet_id, heu_menge_kg,
+                                  heu_mahlzeiten, heu_verlust_pct, saison, heu_preis_kg,
                                   erstellt_am, geaendert_am)
-            VALUES (?, 'Ist-Schema', ?, ?, ?, ?, datetime('now'), datetime('now'))
+            VALUES (?, 'Ist-Schema', 'Ist', ?,
+                    ?, ?, ?, ?, ?, ?,
+                    datetime('now'), datetime('now'))
             """,
-            (pferd_id, heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten, heu_verlust_pct))
+            (pferd_id, kommentar or "",
+             heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten, heu_verlust_pct,
+             saison, heu_preis_kg))
         ration_id = cursor.lastrowid
         for sort_i, (fm_id, menge) in enumerate(positionen):
             conn.execute(
@@ -1287,20 +1884,34 @@ def speichere_ist_schema(pferd_id: int,
         return ration_id
 
 
-def lade_ist_schema(pferd_id: int) -> dict | None:
+def lade_ist_schema(pferd_id: int, saison: str = 'Ganzjahr') -> dict | None:
     """
-    Lädt das gespeicherte Ist-Schema für ein Pferd.
-    Returns dict mit keys 'ration', 'positionen' (list of fm-dicts + menge_kg),
-    'heu' (heu_qualitaet-dict oder None)  –  oder None wenn kein Schema vorhanden.
+    Lädt das gespeicherte Ist-Schema für ein Pferd und eine Saison.
+    Fällt auf 'Ganzjahr' zurück wenn für die gewünschte Saison kein Schema vorhanden ist.
+    Returns dict mit keys 'ration', 'positionen', 'heu'  –  oder None.
     """
     with get_connection() as conn:
+        # Exakt gesuchte Saison versuchen
         ration = conn.execute(
             """
             SELECT r.* FROM rationen r
             WHERE r.pferd_id=? AND r.bezeichnung='Ist-Schema' AND r.aktiv=1
+              AND r.status='Ist'
+              AND (r.saison=? OR r.saison IS NULL)
             ORDER BY r.geaendert_am DESC LIMIT 1
             """,
-            (pferd_id,)).fetchone()
+            (pferd_id, saison)).fetchone()
+        # Fallback auf Ganzjahr wenn Saison nicht gefunden
+        if not ration and saison != 'Ganzjahr':
+            ration = conn.execute(
+                """
+                SELECT r.* FROM rationen r
+                WHERE r.pferd_id=? AND r.bezeichnung='Ist-Schema' AND r.aktiv=1
+                  AND r.status='Ist'
+                  AND (r.saison='Ganzjahr' OR r.saison IS NULL)
+                ORDER BY r.geaendert_am DESC LIMIT 1
+                """,
+                (pferd_id,)).fetchone()
         if not ration:
             return None
         ration_dict = dict(ration)
@@ -1328,6 +1939,187 @@ def lade_ist_schema(pferd_id: int) -> dict | None:
             ],
             "heu": dict(heu) if heu else None,
         }
+
+
+def speichere_rations_snapshot(pferd_id: int, saison: str,
+                               heu_menge: float, heu_qualitaet_id,
+                               positionen: list,
+                               bedarf_dict: dict,
+                               ist_dict: dict,
+                               kommentar: str = "") -> int:
+    """Legt einen Verlaufs-Snapshot an. positionen: [(fm_id, menge_kg)]"""
+    import json
+    snapshot = json.dumps({
+        "heu_menge":        heu_menge,
+        "heu_qualitaet_id": heu_qualitaet_id,
+        "positionen":       positionen,
+        "bedarf":           bedarf_dict,
+        "ist":              ist_dict,
+    }, ensure_ascii=False)
+    with get_connection() as conn:
+        cur = conn.execute(
+            "INSERT INTO rations_verlauf (pferd_id, saison, kommentar, snapshot) "
+            "VALUES (?, ?, ?, ?)",
+            (pferd_id, saison, kommentar, snapshot))
+        return cur.lastrowid
+
+
+def lade_rations_verlauf(pferd_id: int) -> list:
+    """Gibt die letzten 50 Verlaufs-Snapshots für ein Pferd zurück (neueste zuerst)."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT id, datum, saison, kommentar, snapshot "
+            "FROM rations_verlauf WHERE pferd_id=? "
+            "ORDER BY datum DESC LIMIT 50",
+            (pferd_id,)).fetchall()
+    return [dict(r) for r in rows]
+
+
+# ======================================================================
+# RATIONS-WORKFLOW: Plan / Ist / Archiv
+# ======================================================================
+
+def speichere_plan(pferd_id: int,
+                   heu_qualitaet_id,
+                   heu_menge_kg: float,
+                   positionen: list,
+                   saison: str = 'Ganzjahr',
+                   heu_mahlzeiten: int = 2,
+                   heu_verlust_pct: float = 0.0,
+                   heu_preis_kg: float = 0.0,
+                   kommentar: str = "",
+                   vorgaenger_id: int | None = None) -> int:
+    """
+    Legt eine neue Plan-Ration an (status='Plan').
+    vorgaenger_id: ID des aktuellen Ist-Schemas; wird automatisch ermittelt wenn None.
+    Gibt die neue ration_id zurück.
+    """
+    with get_connection() as conn:
+        if vorgaenger_id is None:
+            row = conn.execute(
+                "SELECT id FROM rationen WHERE pferd_id=? AND status='Ist' "
+                "AND saison=? ORDER BY geaendert_am DESC LIMIT 1",
+                (pferd_id, saison)
+            ).fetchone()
+            if row:
+                vorgaenger_id = row["id"]
+
+        cursor = conn.execute(
+            """INSERT INTO rationen
+               (pferd_id, bezeichnung, status, vorgaenger_id, kommentar,
+                heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten,
+                heu_verlust_pct, saison, heu_preis_kg,
+                erstellt_am, geaendert_am)
+               VALUES (?, 'Plan', 'Plan', ?, ?,
+                       ?, ?, ?, ?, ?, ?,
+                       datetime('now'), datetime('now'))""",
+            (pferd_id, vorgaenger_id, kommentar or "",
+             heu_qualitaet_id, heu_menge_kg, heu_mahlzeiten,
+             heu_verlust_pct, saison, heu_preis_kg)
+        )
+        plan_id = cursor.lastrowid
+        for sort_i, (fm_id, menge) in enumerate(positionen):
+            conn.execute(
+                "INSERT INTO rations_positionen "
+                "(ration_id, futtermittel_id, menge_kg, sort_order) VALUES (?,?,?,?)",
+                (plan_id, fm_id, menge, sort_i)
+            )
+        return plan_id
+
+
+def plan_zu_ist(plan_id: int, kommentar: str = "") -> int:
+    """
+    Befördert eine Plan-Ration zum neuen Ist:
+    1. Altes Ist dieser Saison/Pferd → 'Archiv'
+    2. Plan → 'Ist', bezeichnung → 'Ist-Schema'
+    Gibt die plan_id zurück (jetzt als Ist).
+    """
+    with get_connection() as conn:
+        plan = conn.execute(
+            "SELECT * FROM rationen WHERE id=? AND status='Plan'",
+            (plan_id,)
+        ).fetchone()
+        if not plan:
+            raise ValueError(f"Ration {plan_id} ist kein Plan oder existiert nicht.")
+        plan = dict(plan)
+        pferd_id = plan["pferd_id"]
+        saison   = plan["saison"]
+
+        # Alten Ist archivieren
+        conn.execute(
+            "UPDATE rationen SET status='Archiv', geaendert_am=datetime('now') "
+            "WHERE pferd_id=? AND status='Ist' AND saison=?",
+            (pferd_id, saison)
+        )
+        # Plan wird Ist
+        endkommentar = kommentar or "Plan umgesetzt"
+        conn.execute(
+            "UPDATE rationen SET status='Ist', bezeichnung='Ist-Schema', "
+            "kommentar=?, geaendert_am=datetime('now') WHERE id=?",
+            (endkommentar, plan_id)
+        )
+        return plan_id
+
+
+def lade_rations_timeline(pferd_id: int,
+                          saison: str = 'Ganzjahr') -> list:
+    """
+    Gibt alle Rationen eines Pferdes für eine Saison zurück, neueste zuerst.
+    Status: Ist / Plan / Archiv.
+    """
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT r.id, r.status, r.bezeichnung, r.kommentar,
+                      r.erstellt_am, r.geaendert_am, r.vorgaenger_id,
+                      r.heu_menge_kg, r.saison
+               FROM rationen r
+               WHERE r.pferd_id=? AND r.saison=? AND r.aktiv=1
+               ORDER BY r.geaendert_am DESC""",
+            (pferd_id, saison)
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def lade_ration_positionen(ration_id: int) -> list:
+    """Gibt alle Futtermittel-Positionen einer Ration zurück."""
+    with get_connection() as conn:
+        rows = conn.execute(
+            """SELECT rp.menge_kg, f.*
+               FROM rations_positionen rp
+               JOIN futtermittel f ON rp.futtermittel_id = f.id
+               WHERE rp.ration_id = ? ORDER BY rp.sort_order""",
+            (ration_id,)
+        ).fetchall()
+    return [{**dict(r), "_menge_kg": r["menge_kg"]} for r in rows]
+
+
+def lade_ist_schema_by_id(ration_id: int) -> dict | None:
+    """Lädt ein Schema anhand seiner ID — unabhängig vom Status (Ist/Plan/Archiv)."""
+    with get_connection() as conn:
+        ration = conn.execute(
+            "SELECT * FROM rationen WHERE id=?", (ration_id,)
+        ).fetchone()
+        if not ration:
+            return None
+        ration_dict = dict(ration)
+        positionen = conn.execute(
+            """SELECT rp.menge_kg, f.*
+               FROM rations_positionen rp
+               JOIN futtermittel f ON rp.futtermittel_id = f.id
+               WHERE rp.ration_id=? ORDER BY rp.sort_order""",
+            (ration_id,)
+        ).fetchall()
+        heu = None
+        if ration_dict.get("heu_qualitaet_id"):
+            heu = conn.execute(
+                "SELECT * FROM heu_qualitaet WHERE id=?",
+                (ration_dict["heu_qualitaet_id"],)
+            ).fetchone()
+    return {
+        "ration":     ration_dict,
+        "positionen": [{**dict(r), "_menge_kg": r["menge_kg"]} for r in positionen],
+        "heu":        dict(heu) if heu else None,
+    }
 
 
 def speichere_futtermittel(daten: dict) -> int:

@@ -1,0 +1,71 @@
+================================================================================
+BUGFIX 01 — TypeError: None-Vergleich bei traechtigkeit / laktation
+================================================================================
+Datei:   views\rations_view.py
+Methode: _berechne()
+Zeilen:  ca. 420-435 (PferdeParameter-Konstruktion)
+
+PROBLEM
+-------
+p.get("traechtigkeit", 0) gibt None zurueck, wenn das DB-Feld den Wert NULL hat.
+Der Default-Wert (0) greift nur wenn der Key voellig fehlt — nicht bei NULL.
+
+Folge: berechne_bedarf() vergleicht None >= 9 → TypeError (Absturz).
+Gleiches gilt fuer laktation und alle weiteren p.get()-Aufrufe.
+
+--------------------------------------------------------------------------------
+IST (fehlerhaft)
+--------------------------------------------------------------------------------
+
+        pferde_param = PferdeParameter(
+            gewicht_kg           = p["gewicht_kg"],
+            alter_jahre          = p["alter_jahre"],
+            rasse_typ            = p.get("rasse_typ", "Warmblut"),
+            nutzung              = p.get("nutzung", "Freizeit"),
+            geschlecht           = p.get("geschlecht", "Stute"),
+            traechtigkeit        = p.get("traechtigkeit", 0),
+            laktation            = p.get("laktation", 0),
+            diagnosen            = diag,
+            override_energie_mj  = p.get("override_energie_mj"),
+            override_rp_g        = p.get("override_rp_g"),
+            override_selen_mg    = p.get("override_selen_mg"),
+            override_nsc_max_pct = p.get("override_nsc_max_pct"),
+            override_begruendung = p.get("override_begruendung"),
+            raufutter_min_kg     = p.get("raufutter_min_kg"),
+        )
+
+--------------------------------------------------------------------------------
+SOLL (korrekt)
+--------------------------------------------------------------------------------
+
+        pferde_param = PferdeParameter(
+            gewicht_kg           = p["gewicht_kg"],
+            alter_jahre          = p["alter_jahre"],
+            rasse_typ            = p.get("rasse_typ") or "Warmblut",
+            nutzung              = p.get("nutzung") or "Freizeit",
+            geschlecht           = p.get("geschlecht") or "Stute",
+            traechtigkeit        = p.get("traechtigkeit") or 0,
+            laktation            = p.get("laktation") or 0,
+            diagnosen            = diag,
+            override_energie_mj  = p.get("override_energie_mj") or None,
+            override_rp_g        = p.get("override_rp_g") or None,
+            override_selen_mg    = p.get("override_selen_mg") or None,
+            override_nsc_max_pct = p.get("override_nsc_max_pct") or None,
+            override_begruendung = p.get("override_begruendung") or None,
+            raufutter_min_kg     = p.get("raufutter_min_kg") or None,
+        )
+
+--------------------------------------------------------------------------------
+ERKLAERUNG
+--------------------------------------------------------------------------------
+"or 0" (bzw. "or None") konvertiert sowohl fehlenden Key als auch None-Wert
+auf den gewuenschten Fallback. Die Overrides bleiben None wenn nicht gesetzt —
+das ist korrekt, da bedarfsberechnung.py auf "is not None" prueft.
+
+VERIFIKATION
+------------
+1. In der DB ein Pferd anlegen mit traechtigkeit = NULL (Standard bei neuen Pferden).
+2. Dieses Pferd im Rationsrechner auswaehlen → kein TypeError mehr.
+3. Pferd mit traechtigkeit = 9 → Energiezuschlag +25% muss erscheinen.
+4. Pferd mit laktation = 2 → Energiezuschlag +50% muss erscheinen.
+================================================================================

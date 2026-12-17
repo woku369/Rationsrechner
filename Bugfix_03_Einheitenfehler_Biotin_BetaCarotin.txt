@@ -1,0 +1,258 @@
+================================================================================
+BUGFIX 03 — Einheitenfehler: Biotin-Bedarf + Beta-Carotin-Supplement
+================================================================================
+Stand: März 2026
+Geprüfte Module: bedarfsberechnung.py, database.py (_ALLE_SUPPLEMENTE)
+
+================================================================================
+ANALYSE — Was ist falsch und warum?
+================================================================================
+
+FEHLER 1: Biotin-Bedarf-Koeffizient 20× zu klein
+-------------------------------------------------
+Datei:   bedarfsberechnung.py, Abschnitt 6 (Vitamine)
+
+IST:     b.biotin_mcg = 0.16 * kgw
+         500 kg → 80 µg/Tag = 0.08 mg/Tag
+
+KORREKT: b.biotin_mcg = 3.0 * kgw
+         500 kg → 1500 µg/Tag = 1.5 mg/Tag
+
+Auswirkung auf Anzeige (IST):
+  WES All in One 200g FM  →  4000 µg/Tag → Diff +4900%  (sichtbar falsch)
+  WES Bodyguard 100g FM   →  5000 µg/Tag → Diff +6150%  (sichtbar falsch)
+
+Auswirkung auf Supplement-Dosisvorschlag (normales Pferd, kein Hufrehe):
+  Defizit 80 µg → dosis_g = 0.008 g = 8 mg Biotin-Pulver → sinnlos winzig
+
+Fachlicher Hintergrund:
+  Die GfE (6. Aufl.) setzt keine explizite Mindestempfehlung für Biotin
+  bei gesunden Pferden (Darmflora synthetisiert es). Als Vergleichsbasis
+  für die Anzeige wird jedoch ein praxisnaher Schätzwert benötigt:
+  - Wiesenheu enthält typisch 100–300 µg/kg TS (DLG)
+  - 10 kg Heu (8.8 kg TS) liefert ~1760 µg/Tag realistisch
+  - Therapeutische Dosis bei Hufrehe/Hufproblemen: 20.000 µg = 20 mg/Tag
+  - Koeffizient 3.0 × kgw = 1500 µg/Tag ≈ 1.5 mg/Tag ist ein plausibler
+    Richtwert für die Vergleichsanzeige
+
+FEHLER 2: Beta-Carotin Supplement konzentration_je_kg 92× zu niedrig
+----------------------------------------------------------------------
+Datei:   database.py, _ALLE_SUPPLEMENTE-Liste
+
+IST:     ("Vitamin A (Beta-Carotin, 10% Pulver)", "Vitamin", "vit_a_ie", "IE",
+          600_000.0, 30_000.0, 1, ...)
+         konzentration_je_kg = 600.000 IE/kg
+
+KORREKT: konzentration_je_kg = 55_500_000.0
+         Herleitung: 10%-Pulver = 100 mg Beta-Carotin pro g Pulver
+                     × 555 IE/mg (EU-Umrechnungsfaktor für Pferde, DIN)
+                     × 1000 g/kg = 55.500.000 IE/kg
+
+Auswirkung auf Dosisvorschlag bei Vit-A-Defizit:
+  Typisches Defizit (Heu-Ration): ~14.000 IE/Tag
+  IST Dosisvorschlag:   (14000 / 600000)   × 1000 = 23.3 g/Tag  FALSCH
+  SOLL Dosisvorschlag:  (14000 / 55500000) × 1000 =  0.25 g/Tag ← korrekt
+
+Fachlicher Hintergrund:
+  1 mg Beta-Carotin = 555 IE Vitamin A (EU-Standardkonversion für Pferde).
+  Eine 10%-Vormischung enthält 100 mg BC/g = 55.500 IE/g = 55.500.000 IE/kg.
+  Der ursprüngliche Code-Wert 600.000 IE/kg entspricht dem physikalisch
+  unmöglichen Wert von 1,08 mg BC/g — wahrscheinlich ein Übertragungs-
+  oder Kommafehler bei der Dateneingabe.
+
+================================================================================
+BUGFIX — TEIL 1: bedarfsberechnung.py
+================================================================================
+Datei:   bedarfsberechnung.py
+Zeile:   Abschnitt 6 (VITAMINE), ca. Zeile 230
+Aufwand: 1 Zeile ändern
+
+IST:
+    b.biotin_mcg = 0.16 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
+
+SOLL:
+    # Kein GfE-Mindestbedarf für gesunde Pferde (Darmsynthese);
+    # Koeffizient 3.0 × KGW = 1.5 mg/Tag als praxisnahe Vergleichsbasis.
+    # Therapeutisch bei Huf-/Hufhorn-Problemen: min. 20.000 µg = 20 mg/Tag.
+    b.biotin_mcg = 3.0 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
+
+KONTROLLRECHNUNG nach Korrektur:
+  500 kg, Freizeit: Bedarf = 1500 µg/Tag = 1.5 mg/Tag
+  WES All in One 200g:  Diff  = (4000 - 1500) / 1500 × 100 = +167%  (plausibel)
+  WES Bodyguard 100g:   Diff  = (5000 - 1500) / 1500 × 100 = +233%  (plausibel, gelbe Warnung)
+  Hufrehe-Schwelle:     20000 µg → bedarf bleibt 1500, aber max() = 20000 µg ✓
+
+================================================================================
+BUGFIX — TEIL 2: database.py
+================================================================================
+Datei:   database.py
+Stelle:  _ALLE_SUPPLEMENTE-Liste, Eintrag "Vitamin A (Beta-Carotin, 10% Pulver)"
+Aufwand: 1 Zahl ändern
+
+IST:
+    ("Vitamin A (Beta-Carotin, 10% Pulver)", "Vitamin", "vit_a_ie", "IE",
+     600_000.0, 30_000.0, 1,
+     "..."),
+
+SOLL:
+    ("Vitamin A (Beta-Carotin, 10% Pulver)", "Vitamin", "vit_a_ie", "IE",
+     55_500_000.0, 30_000.0, 1,
+     "D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. "
+     "Umrechnung: 1 mg BC × 555 IE/mg (EU-Standard Equiden) = 55.500 IE/g "
+     "= 55.500.000 IE/kg. Vorstufe: Pferd wandelt nach Bedarf um → kein "
+     "Überdosierungsrisiko bei gesunder Leber. "
+     "GfE: 44 IE/kg KGW/Tag; Freilandpferde meist ausreichend versorgt."),
+
+WICHTIG: Da der Supplement-Katalog beim ersten Start befüllt und dann nicht
+mehr automatisch aktualisiert wird, muss der bestehende Eintrag in der DB
+manuell korrigiert werden:
+
+SQL-Korrekturfehler (einmalig im DB Browser ausführen oder via Skript):
+
+    UPDATE supplement_katalog
+    SET konzentration_je_kg = 55500000.0,
+        hinweis = 'D-Beta-Carotin; 10% Konzentration → 100 mg BC/g Pulver. '
+                  'Umrechnung: 1 mg BC × 555 IE/mg (EU-Standard Equiden) = '
+                  '55.500 IE/g = 55.500.000 IE/kg.'
+    WHERE name = 'Vitamin A (Beta-Carotin, 10% Pulver)';
+
+Oder alternativ: rationsrechner.db löschen und neu initialisieren
+(alle manuell eingegebenen Daten gehen verloren — nur wenn DB noch leer ist!).
+
+================================================================================
+BUGFIX — TEIL 3: heu_als_position() — Biotin ergänzen
+================================================================================
+Datei:   rationsrechner.py
+Funktion: heu_als_position()
+Aufwand: 1 Zeile ergänzen
+
+Heu enthält typisch 100–300 µg Biotin/kg TS (DLG-Futterwerttabellen).
+Konservativer Mittelwert: 150 µg/kg TS für gelagertes Wiesenheu.
+
+IST (biotin_mcg nicht gesetzt → Standardwert 0.0):
+    return RationsPosition(
+        ...
+        vit_e_mg        = 20.0,
+        vit_a_ie        = 1500.0,
+    )
+
+SOLL (nach dem vit_a_ie-Wert):
+    return RationsPosition(
+        ...
+        vit_e_mg        = 20.0,
+        vit_a_ie        = 1500.0,
+        biotin_mcg      = 150.0,   # DLG: 100–300 µg/kg TS, konservativer Mittelwert
+    )
+
+KONTROLLRECHNUNG:
+  10 kg Heu, 12% Wasser → 8.8 kg TS × 150 µg/kg = 1320 µg/Tag = 1.32 mg/Tag
+  vs. Bedarf (nach Fix) 3.0 × 500 = 1500 µg/Tag → Diff = -12%  (leichtes Defizit ✓)
+
+================================================================================
+BUGFIX — TEIL 4: Rohstoffe — Biotin ergänzen (Seed-Daten)
+================================================================================
+Datei:   database.py, Funktion _seed_stammdaten()
+Aufwand: Migration-UPDATE oder Seed-Daten direkt korrigieren
+
+Alle Rohstoffe haben bisher biotin_mcg = 0. Korrekte DLG-Werte (µg/kg TS):
+
+  Hafer (gequetscht):              250 µg/kg TS
+  Gerste (gequetscht):             100 µg/kg TS
+  Weizen (gequetscht):              80 µg/kg TS
+  Sonnenblumenkerne (geschält):     65 µg/kg TS
+  Sonnenblumenkerne (ungeschält):   50 µg/kg TS
+  Leinsamen (geschrotet):          150 µg/kg TS
+  Futterhanf (Samen):              100 µg/kg TS
+  Karotten (frisch):                25 µg/kg TS
+
+OPTION A — Migration in init_db() ergänzen (empfohlen):
+
+In database.py, init_db(), nach der Agrobs-Update-Schleife einfügen:
+
+    # Migration: Biotin-Werte für Rohstoffe ergänzen (waren alle 0)
+    # Quelle: DLG-Futterwerttabellen für Pferde
+    for (name, biotin) in [
+        ("Hafer (gequetscht)",              250.0),
+        ("Gerste (gequetscht)",             100.0),
+        ("Weizen (gequetscht)",              80.0),
+        ("Sonnenblumenkerne (geschält)",     65.0),
+        ("Sonnenblumenkerne (ungeschält)",   50.0),
+        ("Leinsamen (geschrotet)",          150.0),
+        ("Futterhanf (Samen)",              100.0),
+        ("Karotten (frisch)",                25.0),
+    ]:
+        conn.execute(
+            "UPDATE futtermittel SET biotin_mcg = ? "
+            "WHERE name = ? AND (biotin_mcg IS NULL OR biotin_mcg = 0)",
+            (biotin, name)
+        )
+
+OPTION B — Direkt in der DB (einmalig, SQL):
+
+    UPDATE futtermittel SET biotin_mcg = 250 WHERE name = 'Hafer (gequetscht)';
+    UPDATE futtermittel SET biotin_mcg = 100 WHERE name = 'Gerste (gequetscht)';
+    UPDATE futtermittel SET biotin_mcg = 80  WHERE name = 'Weizen (gequetscht)';
+    UPDATE futtermittel SET biotin_mcg = 65  WHERE name = 'Sonnenblumenkerne (geschält)';
+    UPDATE futtermittel SET biotin_mcg = 50  WHERE name = 'Sonnenblumenkerne (ungeschält)';
+    UPDATE futtermittel SET biotin_mcg = 150 WHERE name = 'Leinsamen (geschrotet)';
+    UPDATE futtermittel SET biotin_mcg = 100 WHERE name = 'Futterhanf (Samen)';
+    UPDATE futtermittel SET biotin_mcg = 25  WHERE name = 'Karotten (frisch)';
+
+================================================================================
+VERIFIKATION — Testfälle nach den Fixes
+================================================================================
+
+TEST 1: Biotin-Bedarf Grundrechnung
+  Pferd: 500 kg, Warmblut, Freizeit, keine Diagnosen
+  Erwartung: bedarf.biotin_mcg ≈ 1500 µg/Tag (vorher: 80)
+
+TEST 2: Biotin bei Hufrehe
+  Pferd: 500 kg, Diagnose: Hufrehe
+  Erwartung: bedarf.biotin_mcg = max(1500, 20000) = 20000 µg/Tag ✓
+
+TEST 3: Biotin-Anzeige mit WES All in One
+  Ration: 10 kg Heu + 200g WES All in One
+  IST:    1320 (Heu) + 4000 (WES) = 5320 µg/Tag
+  Bedarf: 1500 µg/Tag
+  Diff:   +255%  → erscheint gelb (sinnvoll statt +4900%)
+
+TEST 4: Biotin-Supplement-Dosisvorschlag bei Hufrehe
+  Defizit: 20000 - 1320 (nur Heu) = 18680 µg
+  Supplement "Biotin 1% Vormischung" (konz = 10.000.000 µg/kg)
+  Dosisvorschlag: (18680 / 10000000) × 1000 = 1.87 g ≈ 2g/Tag ✓
+  Biotin-Menge:   1.87g × 10 mg/g = 18.7 mg/Tag ≈ Zieldosis 20 mg ✓
+
+TEST 5: Beta-Carotin Dosisvorschlag
+  Vit-A-Defizit typisch Heu-Ration: ~9000 IE/Tag
+  Supplement "Beta-Carotin 10%" (konz = 55.500.000 IE/kg)
+  Dosisvorschlag: (9000 / 55500000) × 1000 = 0.16 g ≈ 160 mg/Tag ✓
+  Beta-Carotin:   0.16g × 100 mg/g = 16 mg BC → 16×555 = 8880 IE ≈ Defizit ✓
+
+================================================================================
+NEUE REGRESSIONSTESTS (in tests/test_bedarfsberechnung.py ergänzen)
+================================================================================
+
+    def test_biotin_bedarf_grundrechnung():
+        """Bugfix-03 Regression: Biotin-Koeffizient 3.0 statt 0.16"""
+        b = berechne_bedarf(make_pferd())
+        # 3.0 × 500 = 1500 µg/Tag
+        assert 1400 <= b.biotin_mcg <= 1600, f"Biotin-Bedarf: {b.biotin_mcg:.0f} µg/Tag"
+
+    def test_biotin_hufrehe_min_20000():
+        """Hufrehe-Schwelle muss nach Koeffizient-Fix weiterhin gelten"""
+        b = berechne_bedarf(make_pferd(diagnosen=["Hufrehe"]))
+        assert b.biotin_mcg >= 20000, f"Hufrehe-Biotin: {b.biotin_mcg:.0f} µg/Tag"
+
+================================================================================
+REIHENFOLGE DER UMSETZUNG
+================================================================================
+
+1. bedarfsberechnung.py: Koeffizient 0.16 → 3.0  (1 Zeile)
+2. rationsrechner.py: biotin_mcg = 150.0 in heu_als_position()  (1 Zeile)
+3. database.py: Beta-Carotin konzentration 600_000 → 55_500_000  (1 Zahl)
+4. database.py: Biotin-Migration für Rohstoffe in init_db() einfügen  (~15 Zeilen)
+5. DB-Browser oder SQL: Beta-Carotin-Supplement-Wert in DB korrigieren
+6. 2 neue Regressionstests ergänzen
+7. pytest tests/ -v  → alle grün
+
+================================================================================

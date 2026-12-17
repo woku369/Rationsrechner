@@ -3,9 +3,22 @@ Rationsberechnung - berechnet Nährstoffgehalt einer Futterration
 und zeigt die Differenz zum Bedarf an.
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Optional
 from bedarfsberechnung import Bedarfswerte
+
+# Aminosäure-Anteile am Rohprotein für Heu (Schätzwerte, keine Analyse):
+# Lysin ~3,8 % des RP, Methionin ~1,3 % des RP.
+HEU_LYSIN_ANTEIL_RP     = 0.038
+HEU_METHIONIN_ANTEIL_RP = 0.013
+
+# Felder, bei denen ein fehlender DB-Wert (NULL) nicht als 0 gewertet,
+# sondern als "unbekannt" gekennzeichnet wird. Ein Ist-Wert mit fehlenden
+# Komponenten ist eine Untergrenze, kein echter Mangel.
+AS_FELDER = ("lysin_g", "methionin_g")
+
+log = logging.getLogger(__name__)
 
 
 @dataclass
@@ -44,6 +57,11 @@ class RationsPosition:
     vit_e_mg: float = 0.0
     vit_b1_mg: float = 0.0
     biotin_mcg: float = 0.0
+    # Felder aus AS_FELDER, für die in der DB kein Wert hinterlegt ist
+    fehlende_felder: tuple = ()
+    # pcv XP (GfE 2014) in % der TS; None → Schätzung aus Rohprotein
+    pcv_xp_pct: Optional[float] = None
+    kategorie: str = ""
 
 
 @dataclass
@@ -52,6 +70,7 @@ class RationsErgebnis:
     trockenmasse_kg: float = 0.0
     energie_mj: float = 0.0
     rohprotein_g: float = 0.0
+    pcv_xp_g: float = 0.0           # praecaecal verdauliches Rohprotein (GfE)
     lysin_g: float = 0.0
     methionin_g: float = 0.0
     rohfett_g: float = 0.0
@@ -80,6 +99,14 @@ class RationsErgebnis:
     nsc_pct_von_ts: float = 0.0
     staerke_pct_von_ts: float = 0.0
 
+    # Felder, deren Ist-Wert unvollständig ist (mind. eine Position ohne Wert)
+    # → Ist-Wert ist eine Untergrenze. Positionsnamen je Feld in
+    #   positionen_ohne_wert.
+    unvollstaendige_felder: list = field(default_factory=list)
+    positionen_ohne_wert: dict = field(default_factory=dict)
+    # Positionen, deren pcv XP aus dem Rohprotein geschätzt wurde
+    pcv_xp_geschaetzt: list = field(default_factory=list)
+
 
 @dataclass
 class DifferenzWerte:
@@ -105,6 +132,44 @@ class DifferenzWerte:
 
 # ---------------------------------------------------------------------------
 
+# ---------------------------------------------------------------------------
+# pcv XP-Schätzung aus Rohprotein (wenn kein Analysen-/Herstellerwert vorliegt)
+# Grundlage: DXP-/XP-Werte der Gruber-Tabelle Pferd (LfL), Nährstofftabellen
+# 8.5.3–8.5.7. [Annahme] DXP der Gruber-Tabelle ≈ pcv XP der GfE 2014
+# (Erhaltung 500 kg: Gruber 321 g DXP, GfE 315 g pcv XP).
+#  • Raufutter: lineare Regression über 13 Wiesenheu-Zeilen (XP 82–160 g/kg TS,
+#    r = 0,997): DXP = 0,837 × XP − 26,1 (g/kg TS). Unter 80 g XP: Anteil 0,51,
+#    über 160 g XP: Anteil 0,674 (Randwerte der Regression).
+#  • Alle anderen Kategorien: 0,72 (Gruber 8645 "Kraftfutter Reit-, Fahr-,
+#    Zugpferd mineralisiert": 96/133 g). Einzelfuttermittel weichen ab
+#    (Hafer 0,79, Mais 0,72, Sonnenblumensamen 0,62, Soja-ES 0,91).
+# ---------------------------------------------------------------------------
+PCV_ANTEIL_KRAFTFUTTER = 96 / 133
+_HEU_REG_STEIGUNG, _HEU_REG_ACHSE = 0.8372, -26.09
+
+
+def pcv_xp_aus_xp(xp_pct: float, raufutter: bool) -> float:
+    """Schätzt pcv XP (% i. TS) aus Rohprotein (% i. TS)."""
+    if xp_pct <= 0:
+        return 0.0
+    if not raufutter:
+        return xp_pct * PCV_ANTEIL_KRAFTFUTTER
+    xp_g = xp_pct * 10
+    if xp_g < 80:
+        return xp_pct * 0.511
+    if xp_g > 160:
+        return xp_pct * 0.674
+    return (_HEU_REG_STEIGUNG * xp_g + _HEU_REG_ACHSE) / 10
+
+
+def pcv_xp_je_kg_ts(pos: "RationsPosition") -> tuple:
+    """(pcv XP % i. TS, geschätzt?) für eine Position."""
+    if pos.pcv_xp_pct is not None:
+        return pos.pcv_xp_pct, False
+    raufutter = (pos.kategorie or "").lower().startswith("raufutter")
+    return pcv_xp_aus_xp(pos.rohprotein_pct, raufutter), True
+
+
 def berechne_ration(positionen: list[RationsPosition]) -> RationsErgebnis:
     """
     Berechnet den Gesamt-Nährstoffgehalt einer Futterration.
@@ -121,6 +186,10 @@ def berechne_ration(positionen: list[RationsPosition]) -> RationsErgebnis:
         erg.trockenmasse_kg += tm_kg
         erg.energie_mj      += tm_kg * pos.energie_mj_me
         erg.rohprotein_g    += tm_kg * pos.rohprotein_pct * 10      # % → g/kg → g
+        pcv_pct, geschaetzt = pcv_xp_je_kg_ts(pos)
+        erg.pcv_xp_g        += tm_kg * pcv_pct * 10
+        if geschaetzt and tm_kg > 0 and pos.rohprotein_pct > 0:
+            erg.pcv_xp_geschaetzt.append(pos.name)
         erg.lysin_g         += tm_kg * pos.lysin_g
         erg.methionin_g     += tm_kg * pos.methionin_g
         erg.rohfett_g       += tm_kg * pos.rohfett_pct * 10
@@ -144,6 +213,12 @@ def berechne_ration(positionen: list[RationsPosition]) -> RationsErgebnis:
         erg.vit_e_mg        += tm_kg * pos.vit_e_mg
         erg.vit_b1_mg       += tm_kg * pos.vit_b1_mg
         erg.biotin_mcg      += tm_kg * pos.biotin_mcg
+
+        if tm_kg > 0:
+            for feld in pos.fehlende_felder:
+                erg.positionen_ohne_wert.setdefault(feld, []).append(pos.name)
+
+    erg.unvollstaendige_felder = sorted(erg.positionen_ohne_wert)
 
     if erg.trockenmasse_kg > 0:
         erg.staerke_pct_von_ts = (erg.staerke_g / erg.trockenmasse_kg) / 10
@@ -202,7 +277,9 @@ def position_aus_db_row(row: dict, menge_kg: float) -> RationsPosition:
         futtermittel_id = row["id"],
         name            = row["name"],
         menge_kg        = menge_kg,
-        wassergehalt_pct= row.get("wassergehalt_pct") or 12.0,
+        # 0 % Wasser (z. B. Öl) ist gültig → nur bei fehlendem Wert 12 % annehmen
+        wassergehalt_pct= (12.0 if row.get("wassergehalt_pct") is None
+                           else row["wassergehalt_pct"]),
         energie_mj_me   = s("energie_mj_me"),
         rohprotein_pct  = s("rohprotein_pct"),
         lysin_g         = s("lysin_g"),
@@ -228,6 +305,9 @@ def position_aus_db_row(row: dict, menge_kg: float) -> RationsPosition:
         vit_e_mg        = s("vit_e_mg"),
         vit_b1_mg       = s("vit_b1_mg"),
         biotin_mcg      = s("biotin_mcg"),
+        fehlende_felder = tuple(f for f in AS_FELDER if row.get(f) is None),
+        pcv_xp_pct      = row.get("pcv_xp_pct"),
+        kategorie       = row.get("kategorie") or "",
     )
 
 
@@ -242,14 +322,19 @@ def heu_als_position(qualitaet: dict, menge_kg: float,
 
     return RationsPosition(
         futtermittel_id      = -qualitaet["id"],
-        name                 = f"Heu ({qualitaet['bezeichnung']})",
+        name                 = f"Heu (Qualität: {qualitaet['bezeichnung']})",
         menge_kg             = aufgenommen_kg,
         menge_verabreicht_kg = menge_kg,
         verlust_pct          = verlust_pct,
         wassergehalt_pct= 12.0,
         energie_mj_me   = e_mitte,
         rohprotein_pct  = rp_mitte,
-        lysin_g         = rp_mitte * 0.038,    # Lysin ~3,8% vom RP bei Heu
+        kategorie       = "Raufutter",
+        # rp_mitte ist in % TS → ×10 = g RP/kg TS; davon Lysin ~3,8 % bzw.
+        # Methionin ~1,3 % des RP (Schätzwert Wiesenheu). Vorher fehlte der
+        # Faktor 10 (Ergebnis um Faktor 10 zu niedrig).
+        lysin_g         = rp_mitte * 10 * HEU_LYSIN_ANTEIL_RP,
+        methionin_g     = rp_mitte * 10 * HEU_METHIONIN_ANTEIL_RP,
         rohfaser_pct    = 30.0,
         zucker_pct      = zs_max * 0.6,
         staerke_pct     = zs_max * 0.2,
@@ -267,4 +352,5 @@ def heu_als_position(qualitaet: dict, menge_kg: float,
         vit_e_mg        = 20.0,    # konservativ (gelagertes Heu), Frischheu bis 40 mg/kg TS
         vit_a_ie        = 1500.0,  # DLG-Mittelwert Wiesenheu 800–2500 IE/kg TS;
                                    # nach 6 Mon. Lagerung ggf. unter 1000 IE/kg TS
+        biotin_mcg      = 150.0,   # DLG: 100–300 µg/kg TS, konservativer Mittelwert
     )

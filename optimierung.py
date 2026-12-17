@@ -7,9 +7,12 @@ Architektur:
   - berechne_variante_ergebnis(): berechnet eine Variante aus DB-Daten
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import List, Optional
 import database
+
+log = logging.getLogger(__name__)
 from rationsrechner import (
     RationsPosition, RationsErgebnis, berechne_ration,
     heu_als_position, position_aus_db_row,
@@ -25,7 +28,7 @@ from bedarfsberechnung import Bedarfswerte
 NAEHRSTOFFE = [
     # (ist_feld,       bedarf_feld,    anzeige,          einheit, defizit_ab_pct, max_ueberschuss_pct)
     ("energie_mj",    "energie_mj",   "Energie",         "MJ",     5,  30),
-    ("rohprotein_g",  "rp_g",         "Rohprotein",      "g",      5,  50),
+    ("pcv_xp_g",      "pcv_xp_g",     "pcv XP (GfE)",    "g",      5,  50),
     ("lysin_g",       "lysin_g",      "Lysin",           "g",      5,  80),
     ("methionin_g",   "methionin_g",  "Methionin",       "g",      5,  80),
     ("calcium_g",     "calcium_g",    "Calcium",         "g",      5,  80),
@@ -51,6 +54,17 @@ SUPPLEMENTIERBARE_FELDER = {
     "lysin_g", "methionin_g", "threonin_g",
     "calcium_g", "phosphor_g", "magnesium_g", "natrium_g",
 }
+
+# Antagonismus-Matrix: hoher Verursacher blockiert Resorption des betroffenen Nährstoffs
+# Format: (verursacher_feld, betroffenes_feld, schwelle_pct_über_bedarf, hinweis)
+ANTAGONISMEN = [
+    ("zink_mg",   "kupfer_mg",   30,
+     "Hoher Zinkgehalt hemmt Kupfer-Resorption (Zn:Cu-Antagonismus)."),
+    ("eisen_mg",  "kupfer_mg",   50,
+     "Hoher Eisengehalt hemmt Kupferaufnahme."),
+    ("calcium_g", "magnesium_g", 80,
+     "Überschuss Calcium kann Magnesium-Resorption einschränken."),
+]
 
 
 # ---------------------------------------------------------------------------
@@ -91,15 +105,38 @@ class FutteranpassungVorschlag:
 # Hauptfunktionen
 # ---------------------------------------------------------------------------
 
+SELEN_TOX_MG_JE_KG_TS = 2.0          # NRC 2007: chronisch toxisch ab ca. 2 mg/kg TS
+RAUFUTTER_MIN_KG_TS_JE_100KG = 1.5   # GfE 2014 / NRC 2007 (1,5–2 % KGW TS)
+
+
+def heu_mindestmenge_kg(gewicht_kg: float, heu_ts_anteil: float = 0.88,
+                        heu_verlust_pct: float = 0.0) -> float:
+    """Vorzulegende Heu-Mindestmenge (kg FM), damit nach Verlust mind.
+    1,5 kg TS je 100 kg KGW aufgenommen werden. Ohne Gewicht: 2,0 kg."""
+    if gewicht_kg <= 0 or heu_ts_anteil <= 0:
+        return 2.0
+    aufnahme = max(0.01, 1.0 - heu_verlust_pct / 100.0)
+    return gewicht_kg * RAUFUTTER_MIN_KG_TS_JE_100KG / 100.0 / heu_ts_anteil / aufnahme
+
+
 def generiere_vorschlaege(
     ist: RationsErgebnis,
     bedarf: Bedarfswerte,
     heu_menge_kg: float = 0.0,
+    heu_energie_mj: float = 0.0,
+    gewicht_kg: float = 0.0,
+    heu_ts_anteil: float = 0.88,
+    heu_verlust_pct: float = 0.0,
 ) -> tuple[List[Vorschlag], List[FutteranpassungVorschlag]]:
     """
     Analysiert IST vs BEDARF und gibt zwei Listen zurück:
       1. Vorschlag-Liste (Defizite + Überschüsse mit Supplement-Optionen)
       2. FutteranpassungVorschlag-Liste (Heu/Kraftfutter-Mengenänderungen)
+
+    heu_menge_kg:   vorgelegte Heumenge (FM)
+    heu_energie_mj: Energie der tatsächlich AUFGENOMMENEN Heumenge (nach Verlust)
+    gewicht_kg:     KGW für die Raufutter-Untergrenze (GfE: mind. 1,5 kg TS je
+                    100 kg KGW). 0 → Fallback 2,0 kg (alte Logik, nur für Tests).
     """
     # Supplement-Katalog: Feld → Liste verfügbarer Supplemente
     alle_supps = database.alle_supplemente()
@@ -145,6 +182,17 @@ def generiere_vorschlaege(
 
         hinweis = _generiere_hinweis(ist_feld, diff_pct, ist_val, bed_val, einheit)
 
+        # Antagonismus-Check: Supplement sperren wenn Verursacher am Limit
+        antagonismus_hinweis = None
+        for (verursacher, betroffen, schwelle_pct, ant_hinweis) in ANTAGONISMEN:
+            if betroffen != ist_feld:
+                continue
+            v_ist = getattr(ist, verursacher, 0.0) or 0.0
+            v_bed = getattr(bedarf, verursacher, 0.0) or 0.0
+            if v_bed > 0 and (v_ist - v_bed) / v_bed * 100 > schwelle_pct:
+                antagonismus_hinweis = ant_hinweis
+                break
+
         v = Vorschlag(
             naehr_feld=ist_feld,
             anzeige_name=anzeige,
@@ -158,6 +206,35 @@ def generiere_vorschlaege(
             typ=typ,
             hinweis=hinweis,
         )
+        # Antagonismus anwenden: Supplement-Empfehlung sperren
+        if antagonismus_hinweis and typ == "Defizit":
+            v.supplemente = []
+            v.typ = "Defizit_blockiert"
+            v.hinweis = (
+                f"⛔ Supplement nicht empfohlen: {antagonismus_hinweis}\n"
+                f"→ Zuerst den Verursacher in der Ration reduzieren."
+            )
+        # Selen: > 150 % des Bedarfs → kein weiteres Se-Supplement (Vorsorge).
+        # Kritisch erst ab ca. 2 mg Se/kg TS der Gesamtration (NRC 2007,
+        # chronische Toxizität; bei 500 kg ≈ 20 mg/Tag). Früher galten schon
+        # 150 % des Bedarfs als "kritisch" – das ist toxikologisch nicht belegt.
+        if ist_feld == "selen_mg" and ist_val > bed_val * 1.5 and bed_val > 0:
+            v.supplemente = []
+            ts_kg = getattr(ist, "trockenmasse_kg", 0.0) or 0.0
+            se_je_kg_ts = ist_val / ts_kg if ts_kg > 0 else 0.0
+            if se_je_kg_ts >= SELEN_TOX_MG_JE_KG_TS:
+                v.typ = "Ueberversorgung_kritisch"
+                v.hinweis = (
+                    f"⛔ Selen {se_je_kg_ts:.2f} mg/kg TS der Ration – im Bereich "
+                    f"chronischer Toxizität (ab ca. {SELEN_TOX_MG_JE_KG_TS:.0f} mg/kg TS, "
+                    f"NRC 2007). Se-Quellen sofort reduzieren, Tierarzt einbeziehen."
+                )
+            else:
+                v.hinweis = (
+                    "Selen über 150 % des Bedarfs: kein weiteres Se-Supplement. "
+                    "Bedarf ca. 0,1 mg/kg TS, chronisch toxisch ab ca. 2 mg/kg TS "
+                    "der Gesamtration (NRC 2007). Alle Se-Quellen addieren."
+                )
         vorschlaege.append(v)
 
     # Energie-Anpassung über Heu vorschlagen
@@ -167,19 +244,46 @@ def generiere_vorschlaege(
         e_diff_pct = (energie_ist - energie_bed) / energie_bed * 100
         if e_diff_pct > 20 and heu_menge_kg > 0:
             # Überversorgung Energie → Heu reduzieren
-            # grobe Schätzung: Energie pro kg Heu (~7–9 MJ/kg FM × 0,88 TS)
-            energie_pro_kg_heu = energie_ist / heu_menge_kg if heu_menge_kg else 7.0
-            ziel_heu = energie_bed * 0.85 / energie_pro_kg_heu  # Energie-Ziel 85% (Rest Kraftfutter)
-            delta = ziel_heu - heu_menge_kg
+            # Nur Heu-Energie als Grundlage verwenden (nicht Gesamtration)
+            if heu_energie_mj > 0 and heu_menge_kg > 0:
+                energie_pro_kg_heu = heu_energie_mj / heu_menge_kg
+            else:
+                energie_pro_kg_heu = 7.5   # konservativer Fallback (MJ/kg FM Heu)
+            # Zielenergie = Gesamtbedarf minus Nicht-Heu-Energie
+            energie_nicht_heu = energie_ist - heu_energie_mj
+            ziel_heu_energie = max(0.0, energie_bed - energie_nicht_heu)
+            if energie_pro_kg_heu > 0:
+                ziel_heu = ziel_heu_energie / energie_pro_kg_heu
+            else:
+                ziel_heu = heu_menge_kg * 0.8
+            heu_min = heu_mindestmenge_kg(gewicht_kg, heu_ts_anteil, heu_verlust_pct)
+            ziel_begrenzt = max(heu_min, ziel_heu)
+            delta = ziel_begrenzt - heu_menge_kg
             if delta < -0.3:  # mind. 300g Reduktion
+                text = (f"Energie-Überversorgung {e_diff_pct:+.0f}%. "
+                        f"Heu auf ca. {ziel_begrenzt:.1f} kg/Tag reduzieren.")
+                if ziel_heu < heu_min:
+                    text += (f" Begrenzt durch die Raufutter-Mindestmenge "
+                             f"({heu_min:.1f} kg FM = 1,5 kg TS/100 kg KGW, GfE); "
+                             f"restlichen Überschuss über Kraftfutter/Öl reduzieren.")
                 anpassungen.append(FutteranpassungVorschlag(
                     typ="HeuReduzieren",
                     naehr_anzeige="Energie",
                     aktuell_kg=heu_menge_kg,
-                    vorgeschlagen_kg=max(2.0, ziel_heu),
+                    vorgeschlagen_kg=ziel_begrenzt,
                     aenderung_kg=delta,
-                    begruendung=f"Energie-Überversorgung {e_diff_pct:+.0f}%. "
-                                f"Heu auf ca. {max(2.0, ziel_heu):.1f} kg/Tag reduzieren.",
+                    begruendung=text,
+                ))
+            elif gewicht_kg > 0:
+                anpassungen.append(FutteranpassungVorschlag(
+                    typ="KraftfutterPruefen",
+                    naehr_anzeige="Energie",
+                    aktuell_kg=heu_menge_kg,
+                    vorgeschlagen_kg=heu_menge_kg,
+                    aenderung_kg=0.0,
+                    begruendung=(f"Energie-Überversorgung {e_diff_pct:+.0f}%. Heu liegt bereits "
+                                 f"nahe der Raufutter-Mindestmenge ({heu_min:.1f} kg FM); "
+                                 f"Überschuss über Kraftfutter/Öl reduzieren."),
                 ))
         elif e_diff_pct < -15:
             # Defizit Energie → Heu erhöhen (moderat)
@@ -194,19 +298,19 @@ def generiere_vorschlaege(
                             f"Heu auf ca. {ziel_heu:.1f} kg/Tag erhöhen oder Kraftfutter ergänzen.",
             ))
 
-    # Rohprotein-Überversorgung
-    rp_ist = getattr(ist, "rohprotein_g", 0.0) or 0.0
-    rp_bed = getattr(bedarf, "rp_g", 0.0) or 0.0
+    # Protein-Überversorgung (GfE: pcv XP)
+    rp_ist = getattr(ist, "pcv_xp_g", 0.0) or 0.0
+    rp_bed = getattr(bedarf, "pcv_xp_g", 0.0) or 0.0
     if rp_bed > 0:
         rp_pct = (rp_ist - rp_bed) / rp_bed * 100
         if rp_pct > 50:
             anpassungen.append(FutteranpassungVorschlag(
                 typ="KraftfutterReduzieren",
-                naehr_anzeige="Rohprotein",
+                naehr_anzeige="pcv XP",
                 aktuell_kg=0.0,
                 vorgeschlagen_kg=0.0,
                 aenderung_kg=0.0,
-                begruendung=f"Rohprotein-Überversorgung {rp_pct:+.0f}%. "
+                begruendung=f"Protein-Überversorgung (pcv XP, GfE) {rp_pct:+.0f}%. "
                             f"Auf proteinärmere Kraftfuttermittel oder geringere Mengen wechseln.",
             ))
 
@@ -229,6 +333,7 @@ def supplement_als_position(supplement: dict, dosis_g_per_day: float) -> Rations
     # Im RationsPosition-Feld muss der Wert pro kg TS (= kg Supplement) stehen.
     feld_mapping = {
         "selen_mg":    "selen_mg",
+        "eisen_mg":    "eisen_mg",
         "kupfer_mg":   "kupfer_mg",
         "zink_mg":     "zink_mg",
         "mangan_mg":   "mangan_mg",
@@ -267,6 +372,7 @@ def berechne_variante_ergebnis(
     futtermittel_lookup: dict,   # {fm_id: fm_dict}
     supplement_lookup: dict,     # {supp_id: supp_dict}
     heu_lookup: dict,            # {heu_id: heu_dict}
+    heu_verlust_pct: float = 0.0,
 ) -> RationsErgebnis:
     """
     Berechnet das Rations-Ergebnis einer Variante.
@@ -288,7 +394,7 @@ def berechne_variante_ergebnis(
             heu_id = pos.get("heu_qualitaet_id")
             heu = heu_lookup.get(heu_id)
             if heu and menge > 0:
-                rations_positionen.append(heu_als_position(heu, menge))
+                rations_positionen.append(heu_als_position(heu, menge, heu_verlust_pct))
 
         elif typ == "supplement":
             supp_id = pos.get("supplement_id")
@@ -307,7 +413,8 @@ def _generiere_hinweis(feld: str, diff_pct: float,
     hinweise = {
         "selen_mg": (
             "Selen ist essentiell für Muskel- und Immunfunktion. "
-            "Überdosierung vermeiden (tox. Obergrenze ca. 0,5 mg/kg KGW/Tag bei Pferden). "
+            "Überdosierung vermeiden: Bedarf ca. 0,1 mg/kg TS der Ration, chronisch "
+            "toxisch ab ca. 2 mg/kg TS (NRC 2007; bei 500 kg ≈ 20 mg/Tag). "
             "Selengehalt im Boden Mitteleuropas oft niedrig."
         ),
         "kupfer_mg": (
@@ -316,7 +423,7 @@ def _generiere_hinweis(feld: str, diff_pct: float,
         ),
         "zink_mg": (
             "Zink essenziell für Wundheilung, Immunsystem, Huf und Fell. "
-            "Mn:Zn-Ratio sollte ~3:1 bis 4:1 betragen."
+            "Praxisempfehlung Zn:Cu-Verhältnis ca. 3:1 bis 4:1 (kein GfE/NRC-Bedarfswert)."
         ),
         "mangan_mg": (
             "Mangan wichtig für Knorpelbildung und Reproduktion. "

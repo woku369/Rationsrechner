@@ -37,6 +37,7 @@ class OptimierungsDialog(QDialog):
                  heu_menge_kg: float = 0.0,
                  heu_qualitaet: dict | None = None,
                  basis_positionen: list | None = None,
+                 heu_verlust_pct: float = 0.0,
                  parent=None):
         """
         pferd:            dict mit Pferd-Datenbankzeile
@@ -61,9 +62,23 @@ class OptimierungsDialog(QDialog):
         self._varianten       = []          # aus DB
         self._aktuelle_var_id = None        # aktuell im Editor
 
+        # Heu-Energiebeitrag berechnen
+        # Energie der AUFGENOMMENEN Heumenge (nach Verlust) – vorher wurde die
+        # vorgelegte Menge verwendet, die IST-Ration aber mit Verlust gerechnet.
+        heu_energie_mj = 0.0
+        heu_ts_anteil = 0.88
+        if heu_qualitaet and heu_menge_kg > 0:
+            heu_pos = heu_als_position(heu_qualitaet, heu_menge_kg, heu_verlust_pct)
+            heu_ts_anteil = 1 - heu_pos.wassergehalt_pct / 100
+            heu_energie_mj = heu_pos.menge_kg * heu_ts_anteil * heu_pos.energie_mj_me
+        self._heu_verlust_pct = heu_verlust_pct
+
         # Vorschläge berechnen
         self._vorschlaege, self._anpassungen = generiere_vorschlaege(
-            ist, bedarf, heu_menge_kg
+            ist, bedarf, heu_menge_kg, heu_energie_mj,
+            gewicht_kg=float(pferd.get("gewicht_kg") or 0.0),
+            heu_ts_anteil=heu_ts_anteil,
+            heu_verlust_pct=heu_verlust_pct,
         )
 
         self.setWindowTitle(f"Optimierungsassistent – {pferd.get('name', '')}")
@@ -111,8 +126,9 @@ class OptimierungsDialog(QDialog):
         lo.addWidget(lbl)
 
         # Kurzzusammenfassung
-        n_def = sum(1 for v in self._vorschlaege if v.typ == "Defizit")
-        n_ue  = sum(1 for v in self._vorschlaege if v.typ == "Überversorgung")
+        n_def = sum(1 for v in self._vorschlaege if v.typ.startswith("Defizit"))
+        n_ue  = sum(1 for v in self._vorschlaege
+                    if v.typ in ("Überversorgung", "Ueberversorgung_kritisch"))
         farbe = "#F8D7DA" if n_def > 0 else ("#FFF3CD" if n_ue > 0 else "#D4EDDA")
         status_text = []
         if n_def:  status_text.append(f"🔴 {n_def} Defizit{'e' if n_def>1 else ''}")
@@ -252,8 +268,12 @@ class OptimierungsDialog(QDialog):
                 inner_lo.addWidget(grp)
 
             # Defizite
-            defizite = [v for v in self._vorschlaege if v.typ == "Defizit"]
-            ueberschuesse = [v for v in self._vorschlaege if v.typ == "Überversorgung"]
+            # Auch blockierte Defizite und kritische Überversorgung anzeigen
+            # (wurden vorher durch den Typfilter stillschweigend ausgeblendet).
+            defizite = [v for v in self._vorschlaege
+                        if v.typ in ("Defizit", "Defizit_blockiert")]
+            ueberschuesse = [v for v in self._vorschlaege
+                             if v.typ in ("Überversorgung", "Ueberversorgung_kritisch")]
 
             if defizite:
                 grp_def = QGroupBox(f"🔴 Defizite ({len(defizite)})")
@@ -290,7 +310,8 @@ class OptimierungsDialog(QDialog):
         """Eine einzelne Vorschlags-Karte."""
         frame = QFrame()
         frame.setFrameShape(QFrame.Shape.StyledPanel)
-        bg = "#F8D7DA" if v.typ == "Defizit" else "#FFF3CD"
+        bg = "#F8D7DA" if v.typ in ("Defizit", "Defizit_blockiert",
+                                    "Ueberversorgung_kritisch") else "#FFF3CD"
         frame.setStyleSheet(f"QFrame {{ background:{bg}; border-radius:5px; padding:4px; }}")
 
         lo = QVBoxLayout(frame)
@@ -299,7 +320,8 @@ class OptimierungsDialog(QDialog):
 
         # Zeile 1: Nährstoff + Werte
         row1 = QHBoxLayout()
-        icon = "🔴" if v.typ == "Defizit" else "🟡"
+        icon = {"Defizit": "🔴", "Defizit_blockiert": "⛔",
+                "Ueberversorgung_kritisch": "⛔"}.get(v.typ, "🟡")
         name_lbl = QLabel(f"{icon} <b>{v.anzeige_name}</b>")
         name_lbl.setTextFormat(Qt.TextFormat.RichText)
         row1.addWidget(name_lbl)
@@ -317,7 +339,7 @@ class OptimierungsDialog(QDialog):
         vals = QLabel(
             f"IST: {fmt(v.ist, v.einheit)}  |  "
             f"Bedarf: {fmt(v.bedarf, v.einheit)}  |  "
-            f"<b>{abs(v.differenz_pct):.0f}%</b> {'Defizit' if v.typ=='Defizit' else 'Überschuss'}"
+            f"<b>{abs(v.differenz_pct):.0f}%</b> {'Defizit' if v.typ.startswith('Defizit') else 'Überschuss'}"
         )
         vals.setTextFormat(Qt.TextFormat.RichText)
         row1.addWidget(vals)
@@ -640,14 +662,15 @@ class OptimierungsDialog(QDialog):
         supp_lookup  = {s["id"]: s  for s in self._alle_supps}
         heu_lookup   = {h["id"]: h  for h in self._heu_qualitaeten}
 
-        erg = berechne_variante_ergebnis(positionen, fm_lookup, supp_lookup, heu_lookup)
+        erg = berechne_variante_ergebnis(positionen, fm_lookup, supp_lookup, heu_lookup,
+                                         self._heu_verlust_pct)
 
         # Kurzübersicht
         bed = self._bedarf
         lines = []
         pairs = [
             ("Energie", erg.energie_mj,   bed.energie_mj,   "MJ"),
-            ("RP",      erg.rohprotein_g, bed.rp_g,         "g"),
+            ("pcv XP",  erg.pcv_xp_g,     bed.pcv_xp_g,     "g"),
             ("Lysin",   erg.lysin_g,      bed.lysin_g,       "g"),
             ("Kupfer",  erg.kupfer_mg,    bed.kupfer_mg,    "mg"),
             ("Zink",    erg.zink_mg,      bed.zink_mg,      "mg"),
@@ -837,7 +860,8 @@ class OptimierungsDialog(QDialog):
             vdata = database.lade_variante(vid)
             if vdata:
                 erg = berechne_variante_ergebnis(
-                    vdata["positionen"], fm_lookup, supp_lookup, heu_lookup
+                    vdata["positionen"], fm_lookup, supp_lookup, heu_lookup,
+                    self._heu_verlust_pct,
                 )
                 ergebnisse.append((vdata["variante"]["name"], erg))
                 spalten.append(vdata["variante"]["name"])
@@ -912,7 +936,8 @@ class OptimierungsDialog(QDialog):
             vdata = database.lade_variante(vid)
             if vdata:
                 erg = berechne_variante_ergebnis(
-                    vdata["positionen"], fm_lookup, supp_lookup, heu_lookup
+                    vdata["positionen"], fm_lookup, supp_lookup, heu_lookup,
+                    self._heu_verlust_pct,
                 )
                 varianten_ergebnisse.append((vdata["variante"]["name"], erg))
 

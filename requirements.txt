@@ -1,0 +1,17 @@
+# Rationsrechner für Pferde
+# Python 3.13 · Windows 10/11 64-Bit
+# Stand: März 2026
+
+PyQt6>=6.10.2
+openpyxl>=3.1.5
+reportlab>=4.4.3
+python-docx>=1.1.0
+
+# OCR-Import (optional, für Etikett-Foto-Erkennung)
+# Hinweis: easyocr zieht torch/torchvision als Abhängigkeit;
+#           läuft auf CPU (gpu=False) – Installation ggf. 1–2 GB.
+easyocr>=1.7.1
+opencv-python>=4.9.0
+
+# Build-Werkzeug (nur für Entwickler, nicht zur Laufzeit nötig)
+pyinstaller>=6.0

@@ -3,8 +3,13 @@ Gurktaler Pferdefutter-Rationsrechner
 Hauptanwendung - PyQt6
 """
 
+APP_VERSION = "0.7.2"
+APP_NAME    = "Gurktaler Pferdefutter-Rationsrechner"
+
 import sys
 import os
+import logging
+from pathlib import Path
 
 # Arbeitsverzeichnis auf lokales Laufwerk setzen
 # (Python 3.13 + PyQt6 haben Probleme wenn CWD ein UNC-Netzwerkpfad ist)
@@ -38,6 +43,7 @@ from views.futtermittel_view import FuttermittelView
 from views.rations_view import RationsView
 from views.dashboard_view import DashboardView
 from views.supplement_view import SupplementView
+from views.anleitungen_view import AnleitungenView
 
 
 # ---------------------------------------------------------------------------
@@ -218,7 +224,7 @@ class NavButton(QPushButton):
 class MainWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Gurktaler Pferdefutter-Rationsrechner")
+        self.setWindowTitle(f"{APP_NAME}  v{APP_VERSION}")
         self.setMinimumSize(1200, 750)
         self.resize(1400, 850)
 
@@ -245,6 +251,7 @@ class MainWindow(QMainWindow):
             "futtermittel": FuttermittelView(),
             "supplemente":  SupplementView(),
             "ration":       RationsView(),
+            "anleitung":    AnleitungenView(),
         }
 
         for v in self.views.values():
@@ -290,6 +297,7 @@ class MainWindow(QMainWindow):
             ("futtermittel", "Futtermittel",    "◈"),
             ("supplemente",  "Supplemente",     "✦"),
             ("ration",       "Rationsrechner",  "⊕"),
+            ("anleitung",    "Anleitung",       "❓"),
         ]
 
         layout.addSpacing(10)
@@ -312,34 +320,38 @@ class MainWindow(QMainWindow):
         erh_btn = QPushButton("  📋  Erhebungsblatt")
         erh_btn.setObjectName("nav_btn")
         erh_btn.setFixedHeight(44)
-        erh_btn.setToolTip("Druckbares Leer-Formular zur Ist-Status-Erhebung im Stall (PDF)")
+        erh_btn.setToolTip("Druckbares Leer-Formular zur Ist-Status-Erhebung im Stall (PDF / DOCX)")
         erh_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         erh_btn.clicked.connect(self._erhebungsblatt_drucken)
         layout.addWidget(erh_btn)
 
         # Versions-Info
-        version_label = QLabel("v1.0 | GfE-Standard")
+        version_label = QLabel(f"v{APP_VERSION} | GfE-Standard")
         version_label.setStyleSheet("color: #5A7499; font-size: 10px; padding: 10px 20px;")
         layout.addWidget(version_label)
 
         return sidebar
 
     def _erhebungsblatt_drucken(self):
-        """Speichert ein druckbares Leer-Erhebungsformular als PDF."""
+        """Speichert ein druckbares Leer-Erhebungsformular als PDF oder DOCX."""
         import os
         vorschlag = os.path.join(
             os.path.expanduser("~"),
             "Pferd_Erhebungsblatt.pdf"
         )
-        pfad, _ = QFileDialog.getSaveFileName(
+        pfad, gewaehlter_filter = QFileDialog.getSaveFileName(
             self, "Erhebungsblatt speichern", vorschlag,
-            "PDF-Datei (*.pdf)"
+            "PDF-Datei (*.pdf);;Word-Datei (*.docx)"
         )
         if not pfad:
             return
         try:
-            from export_module import export_erhebungsblatt_pdf
-            export_erhebungsblatt_pdf(pfad)
+            if pfad.lower().endswith(".docx"):
+                from export_module import export_erhebungsblatt_docx
+                export_erhebungsblatt_docx(pfad)
+            else:
+                from export_module import export_erhebungsblatt_pdf
+                export_erhebungsblatt_pdf(pfad)
             QMessageBox.information(
                 self, "Fertig",
                 f"Erhebungsblatt gespeichert:\n{pfad}\n\n"
@@ -350,7 +362,7 @@ class MainWindow(QMainWindow):
                 os.startfile(pfad)
         except Exception as e:
             QMessageBox.critical(self, "Fehler",
-                                 f"PDF konnte nicht erstellt werden:\n{e}")
+                                 f"Datei konnte nicht erstellt werden:\n{e}")
 
     def _show_view(self, key: str):
         if key in self.views:
@@ -370,21 +382,88 @@ class MainWindow(QMainWindow):
 # Startpunkt
 # ---------------------------------------------------------------------------
 
+def _setup_logging():
+    log_dir = Path(os.environ.get("APPDATA", "")) / "Rationsrechner"
+    log_dir.mkdir(parents=True, exist_ok=True)
+    log_file = log_dir / "error.log"
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=[
+            logging.FileHandler(log_file, encoding="utf-8"),
+            logging.StreamHandler(),
+        ]
+    )
+    logging.getLogger(__name__).info("Rationsrechner gestartet")
+
+
+def _install_exception_hook():
+    """
+    Fängt unbehandelte Ausnahmen ab, schreibt sie ins Log und zeigt
+    einen Fehlerdialog statt stillem App-Absturz.
+    Besonders wichtig für PyInstaller --windowed (kein Konsolenfenster).
+    """
+    _log = logging.getLogger("uncaught")
+
+    def _hook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        import traceback
+        tb_str = "".join(traceback.format_exception(exc_type, exc_value, exc_tb))
+        _log.error("Unbehandelte Ausnahme:\n%s", tb_str)
+        try:
+            from PyQt6.QtWidgets import QMessageBox
+            box = QMessageBox()
+            box.setWindowTitle("Fehler")
+            box.setIcon(QMessageBox.Icon.Critical)
+            box.setText(f"Ein unerwarteter Fehler ist aufgetreten:\n\n{exc_type.__name__}: {exc_value}")
+            box.setDetailedText(tb_str)
+            box.exec()
+        except Exception:
+            pass
+
+    sys.excepthook = _hook
+
+
 def main():
+    _setup_logging()
+    _install_exception_hook()
     # Datenbank initialisieren
     database.init_db()
 
     app = QApplication(sys.argv)
     app.setApplicationName("Gurktaler Rationsrechner")
     app.setStyle("Fusion")
+
+    # Helle Palette erzwingen – verhindert dass Windows-Dunkelmodus
+    # die UI-Farben überschreibt (Qt 6.10+, Fusion-Style ignoriert OS-Theme nicht mehr vollständig)
+    palette = QPalette()
+    palette.setColor(QPalette.ColorRole.Window,           QColor("#F5F5F0"))
+    palette.setColor(QPalette.ColorRole.WindowText,       QColor("#1A1A1A"))
+    palette.setColor(QPalette.ColorRole.Base,             QColor("#FFFFFF"))
+    palette.setColor(QPalette.ColorRole.AlternateBase,    QColor("#F0F0EA"))
+    palette.setColor(QPalette.ColorRole.Text,             QColor("#1A1A1A"))
+    palette.setColor(QPalette.ColorRole.ButtonText,       QColor("#1A1A1A"))
+    palette.setColor(QPalette.ColorRole.Button,           QColor("#E8E8E8"))
+    palette.setColor(QPalette.ColorRole.Highlight,        QColor("#4A90D9"))
+    palette.setColor(QPalette.ColorRole.HighlightedText,  QColor("#FFFFFF"))
+    palette.setColor(QPalette.ColorRole.ToolTipBase,      QColor("#FFFBE6"))
+    palette.setColor(QPalette.ColorRole.ToolTipText,      QColor("#1A1A1A"))
+    app.setPalette(palette)
+
     app.setStyleSheet(STYLE)
 
     # Schriftart
     font = QFont("Segoe UI", 10)
     app.setFont(font)
 
-    window = MainWindow()
-    window.show()
+    try:
+        window = MainWindow()
+        window.show()
+    except Exception:
+        logging.getLogger(__name__).exception("Fataler Fehler beim Start")
+        raise
 
     sys.exit(app.exec())
 

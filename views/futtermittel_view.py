@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import (
     QTextEdit, QScrollArea, QSplitter, QTabWidget
 )
 from PyQt6.QtCore import Qt, QThread, pyqtSignal
-from PyQt6.QtGui import QFont, QColor
+from PyQt6.QtGui import QFont, QColor, QBrush
 import database
 
 KATEGORIEN = ["Raufutter", "Kraftfutter", "Ergaenzungsfutter",
@@ -67,15 +67,39 @@ class FuttermittelDialog(QDialog):
         self.wasser_spin    = QDoubleSpinBox()
         self.wasser_spin.setRange(0, 95)
         self.wasser_spin.setSuffix(" %")
-        self.wasser_spin.setValue(self.fm.get("wassergehalt_pct", 12.0) or 12.0)
+        _w = self.fm.get("wassergehalt_pct")
+        self.wasser_spin.setValue(12.0 if _w is None else _w)   # 0 % (Öl) ist gültig
         self.quelle_edit    = QLineEdit(self.fm.get("quelle", "") or "")
+
+        self.preis_spin     = QDoubleSpinBox()
+        self.preis_spin.setRange(0, 99.99)
+        self.preis_spin.setDecimals(3)
+        self.preis_spin.setSuffix(" €/kg")
+        self.preis_spin.setSpecialValueText("– kein Preis hinterlegt –")
+        self.preis_spin.setValue(self.fm.get("preis_pro_kg") or 0.0)
+        self.preis_spin.setToolTip("Einkaufspreis pro kg (FM). Wird für die Rationskostenberechnung verwendet.")
 
         t1.addRow("Name *:",        self.name_edit)
         t1.addRow("Hersteller:",    self.hersteller_edit)
         t1.addRow("Kategorie:",     self.kat_combo)
         t1.addRow("Typ:",           self.typ_edit)
         t1.addRow("Wassergehalt:",  self.wasser_spin)
+
+        # Bezugsbasis der eingegebenen Nährwerte. Etiketten geben Werte je kg
+        # Frischmasse (FM, "wie gefüttert") an; gespeichert wird je kg TS.
+        self.bezug_combo = QComboBox()
+        self.bezug_combo.addItem("je kg TS (Trockenmasse) – wie gespeichert", "TS")
+        self.bezug_combo.addItem("je kg FM (Etikett, wie gefüttert) – wird umgerechnet", "FM")
+        # Neues Futtermittel: Werte kommen meist vom Etikett → FM vorwählen.
+        # Bestehendes Futtermittel: Felder zeigen gespeicherte TS-Werte → TS.
+        self.bezug_combo.setCurrentIndex(0 if self.fm.get("id") else 1)
+        self.bezug_combo.setToolTip(
+            "Bei 'FM' werden beim Speichern alle Nährwerte (inkl. Energie) "
+            "durch (1 − Wassergehalt/100) geteilt. Die Feldbeschriftungen "
+            "zeigen immer die TS-Einheit der Datenbank.")
+        t1.addRow("Nährwerte eingegeben:", self.bezug_combo)
         t1.addRow("Datenquelle:",   self.quelle_edit)
+        t1.addRow("Preis (€/kg):",  self.preis_spin)
         tabs.addTab(tab1, "Allgemein")
 
         # Tab 2: Hauptnährstoffe
@@ -101,6 +125,7 @@ class FuttermittelDialog(QDialog):
         felder_haupt = [
             ("energie_mj_me",  "Energie (MJ ME/kg TS)",  0, 999_999, "MJ", 2, get("energie_mj_me")),
             ("rohprotein_pct", "Rohprotein (%)",          0, 999_999, "%",  2, get("rohprotein_pct")),
+            ("pcv_xp_pct",     "pcv XP (%, GfE, optional)", 0, 999_999, "%", 2, get("pcv_xp_pct")),
             ("lysin_g",        "Lysin (g/kg TS)",         0, 999_999, "g",  3, get("lysin_g")),
             ("methionin_g",    "Methionin (g/kg TS)",     0, 999_999, "g",  3, get("methionin_g")),
             ("rohfett_pct",    "Rohfett (%)",             0, 999_999, "%",  2, get("rohfett_pct")),
@@ -203,18 +228,44 @@ class FuttermittelDialog(QDialog):
 
     def _ocr_fertig(self, daten: dict):
         erkannt = 0
+
+        # Wassergehalt für TS-Umrechnung ermitteln (Etikett = FM-Basis ÷ (1 - W/100))
+        wasser = self.wasser_spin.value() or 12.0
+        ts_faktor = 1.0 / (1.0 - wasser / 100.0)  # z.B. 12% → ÷ 0,88 = × 1,1364
+
+        # Alle Etikettwerte – auch die Energie (MJ/kg) – beziehen sich auf
+        # kg Frischmasse und müssen auf kg TS umgerechnet werden.
+        ts_felder = {
+            "energie_mj_me",
+            "rohprotein_pct", "pcv_xp_pct", "rohfett_pct", "rohfaser_pct",
+            "staerke_pct", "zucker_pct",
+            "calcium_g", "phosphor_g", "magnesium_g", "natrium_g", "kalium_g",
+            "lysin_g", "methionin_g",
+            "eisen_mg", "kupfer_mg", "zink_mg", "mangan_mg", "selen_mg", "jod_mg",
+            "vit_a_ie", "vit_d_ie", "vit_e_mg", "vit_b1_mg", "biotin_mcg",
+        }
+
         for key, wert in daten.items():
             if key == "ocr_rohtext":
                 continue
             if key in self.f:
                 try:
-                    self.f[key].setValue(float(wert))
+                    val = float(wert)
+                    # FM → TS konvertieren (alle Nährwertfelder inkl. Energie)
+                    if key in ts_felder:
+                        val = round(val * ts_faktor, 3)
+                    self.f[key].setValue(val)
                     erkannt += 1
                 except (ValueError, TypeError):
                     pass
 
         if erkannt > 0:
-            self.ocr_status.setText(f"✓ {erkannt} Nährwerte erkannt. Bitte prüfen und ggf. korrigieren.")
+            # Werte sind bereits auf TS umgerechnet → keine zweite Umrechnung
+            self.bezug_combo.setCurrentIndex(self.bezug_combo.findData("TS"))
+            self.ocr_status.setText(
+                f"✓ {erkannt} Nährwerte erkannt und auf TS-Basis umgerechnet "
+                f"(÷ {1 - wasser/100:.2f}, {wasser:.0f}% Wasser). Bitte prüfen!"
+            )
             self.ocr_status.setStyleSheet("color: green;")
         else:
             self.ocr_status.setText("⚠ Keine Nährwerte erkannt. Bitte manuell eingeben.")
@@ -238,11 +289,22 @@ class FuttermittelDialog(QDialog):
             "produkt_typ":      self.typ_edit.text().strip() or None,
             "wassergehalt_pct": self.wasser_spin.value(),
             "quelle":           self.quelle_edit.text().strip() or "Eigeneingabe",
+            "preis_pro_kg":     self.preis_spin.value() or None,
         }
 
         for key, widget in self.f.items():
             val = widget.value()
             daten[key] = val if val > 0 else None
+
+        # Etikettwerte (FM) → TS umrechnen, damit sie nicht mit TS-kg
+        # multipliziert und so um den Wasseranteil unterschätzt werden
+        if self.bezug_combo.currentData() == "FM":
+            try:
+                daten.update(database.fm_zu_ts(
+                    {k: daten[k] for k in self.f}, daten["wassergehalt_pct"]))
+            except ValueError as e:
+                QMessageBox.warning(self, "Fehler", str(e))
+                return
 
         # NSC berechnen
         st = (daten.get("staerke_pct") or 0)
@@ -387,29 +449,55 @@ class MischfutterDialog(QDialog):
         eg = QGridLayout(ergebnis_group)
         eg.setSpacing(6)
         self._ergebnis_labels = {}
-        felder_anzeige = [
-            ("wassergehalt_pct", "Wassergehalt (%)"),
-            ("energie_mj_me",   "Energie (MJ ME/kg TS)"),
-            ("rohprotein_pct",  "Rohprotein (%)"),
-            ("rohfett_pct",     "Rohfett (%)"),
-            ("rohfaser_pct",    "Rohfaser (%)"),
-            ("staerke_pct",     "Stärke (%)"),
-            ("zucker_pct",      "Zucker (%)"),
-            ("nsc_pct",         "NSC (Stärke+Zucker %)"),
-            ("calcium_g",       "Calcium (g/kg TS)"),
-            ("phosphor_g",      "Phosphor (g/kg TS)"),
-            ("magnesium_g",     "Magnesium (g/kg TS)"),
-            ("natrium_g",       "Natrium (g/kg TS)"),
-            ("kupfer_mg",       "Kupfer (mg/kg TS)"),
-            ("zink_mg",         "Zink (mg/kg TS)"),
-        ]
-        for i, (key, label) in enumerate(felder_anzeige):
-            row, col = divmod(i, 2)
-            eg.addWidget(QLabel(label + ":"), row, col * 2)
+
+        def _abschnitt(titel, zeile):
+            lbl = QLabel(titel)
+            lbl.setStyleSheet("font-weight: bold; color: #555; margin-top: 4px;")
+            eg.addWidget(lbl, zeile, 0, 1, 4)
+            return zeile + 1
+
+        def _feld(key, label, zeile, spalte):
+            eg.addWidget(QLabel(label + ":"), zeile, spalte * 2)
             val_lbl = QLabel("–")
             val_lbl.setObjectName("info_label")
-            eg.addWidget(val_lbl, row, col * 2 + 1)
+            eg.addWidget(val_lbl, zeile, spalte * 2 + 1)
             self._ergebnis_labels[key] = val_lbl
+
+        r = 0
+        r = _abschnitt("Grundnährstoffe", r)
+        _feld("wassergehalt_pct", "Wassergehalt (%)",      r, 0)
+        _feld("energie_mj_me",   "Energie (MJ ME/kg TS)", r, 1); r += 1
+        _feld("rohprotein_pct",  "Rohprotein (%)",         r, 0)
+        _feld("lysin_g",         "Lysin (g/kg TS)",        r, 1); r += 1
+        _feld("methionin_g",     "Methionin (g/kg TS)",    r, 0)
+        _feld("rohfett_pct",     "Rohfett (%)",             r, 1); r += 1
+        _feld("rohfaser_pct",    "Rohfaser (%)",            r, 0)
+        _feld("staerke_pct",     "Stärke (%)",              r, 1); r += 1
+        _feld("zucker_pct",      "Zucker (%)",              r, 0)
+        _feld("nsc_pct",         "NSC (Stärke+Zucker %)",  r, 1); r += 1
+
+        r = _abschnitt("Mineralien", r)
+        _feld("calcium_g",   "Calcium (g/kg TS)",   r, 0)
+        _feld("phosphor_g",  "Phosphor (g/kg TS)",  r, 1); r += 1
+        _feld("magnesium_g", "Magnesium (g/kg TS)", r, 0)
+        _feld("natrium_g",   "Natrium (g/kg TS)",   r, 1); r += 1
+        _feld("kalium_g",    "Kalium (g/kg TS)",    r, 0); r += 1
+
+        r = _abschnitt("Spurenelemente", r)
+        _feld("eisen_mg",  "Eisen (mg/kg TS)",  r, 0)
+        _feld("kupfer_mg", "Kupfer (mg/kg TS)", r, 1); r += 1
+        _feld("zink_mg",   "Zink (mg/kg TS)",   r, 0)
+        _feld("mangan_mg", "Mangan (mg/kg TS)", r, 1); r += 1
+        _feld("selen_mg",  "Selen (mg/kg TS)",  r, 0)
+        _feld("jod_mg",    "Jod (mg/kg TS)",    r, 1); r += 1
+        _feld("kobalt_mg", "Kobalt (mg/kg TS)", r, 0); r += 1
+
+        r = _abschnitt("Vitamine", r)
+        _feld("vit_a_ie",   "Vit. A (IE/kg TS)",  r, 0)
+        _feld("vit_d_ie",   "Vit. D (IE/kg TS)",  r, 1); r += 1
+        _feld("vit_e_mg",   "Vit. E (mg/kg TS)",  r, 0)
+        _feld("vit_b1_mg",  "Vit. B1 (mg/kg TS)", r, 1); r += 1
+        _feld("biotin_mcg", "Biotin (µg/kg TS)",  r, 0); r += 1
         layout.addWidget(ergebnis_group)
 
         buttons = QDialogButtonBox(
@@ -433,12 +521,18 @@ class MischfutterDialog(QDialog):
             rp = fm.get("rohprotein_pct")
             self.komp_tabelle.setItem(row, 4, QTableWidgetItem(f"{rp:.1f}" if rp else "–"))
 
+        _fmt = {
+            "vit_a_ie": ".0f", "vit_d_ie": ".0f",
+            "selen_mg": ".3f", "jod_mg": ".3f", "kobalt_mg": ".3f",
+            "biotin_mcg": ".1f",
+        }
         if self._komponenten:
             erg = database.berechne_misch_naehrstoffe(self._komponenten)
             for key, lbl in self._ergebnis_labels.items():
                 v = erg.get(key)
-                if v is not None and v > 0:
-                    lbl.setText(f"{v:.2f}")
+                if v is not None:
+                    fmt = _fmt.get(key, ".2f")
+                    lbl.setText(f"{v:{fmt}}")
                 else:
                     lbl.setText("–")
         else:
@@ -483,7 +577,8 @@ class MischfutterDialog(QDialog):
             "hersteller":       self.hersteller_edit.text().strip() or None,
             "kategorie":        "Mischfutter",
             "produkt_typ":      "Eigenmischung",
-            "wassergehalt_pct": naehr.get("wassergehalt_pct") or 12.0,
+            "wassergehalt_pct": (12.0 if naehr.get("wassergehalt_pct") is None
+                                 else naehr["wassergehalt_pct"]),
             "quelle":           self.quelle_edit.text().strip() or "Eigene Mischung",
             **{k: naehr_clean.get(k) for k in [
                 "energie_mj_me", "rohprotein_pct", "lysin_g", "methionin_g",
@@ -511,13 +606,21 @@ class FuttermittelView(QWidget):
         self._lade_daten()
 
     def _setup_ui(self):
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(30, 25, 30, 25)
-        layout.setSpacing(15)
+        main_layout = QVBoxLayout(self)
+        main_layout.setContentsMargins(30, 25, 30, 25)
+        main_layout.setSpacing(15)
 
         titel = QLabel("Futtermittel-Datenbank")
         titel.setObjectName("section_title")
-        layout.addWidget(titel)
+        main_layout.addWidget(titel)
+
+        self._tabs = QTabWidget()
+
+        # ── Tab 1: Futtermittel ──
+        fm_tab = QWidget()
+        layout = QVBoxLayout(fm_tab)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(10)
 
         # Filter + Aktionen
         filter_layout = QHBoxLayout()
@@ -555,6 +658,9 @@ class FuttermittelView(QWidget):
             "Energie (MJ/kg)", "Rohprotein (%)", "Quelle"
         ])
         self.tabelle.horizontalHeader().setStretchLastSection(True)
+        self.tabelle.setSortingEnabled(True)
+        self.tabelle.horizontalHeader().setSortIndicatorShown(True)
+        self.tabelle.sortByColumn(0, Qt.SortOrder.AscendingOrder)
         self.tabelle.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.tabelle.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.tabelle.doubleClicked.connect(self._bearbeiten)
@@ -572,18 +678,86 @@ class FuttermittelView(QWidget):
         btn_layout.addWidget(loeschen_btn)
         layout.addLayout(btn_layout)
 
+        self._tabs.addTab(fm_tab, "🌾 Futtermittel")
+
+        # ── Tab 2: Heu-Qualitäten ──
+        self._tabs.addTab(self._baue_heu_tab(), "🌿 Heu-Qualitäten")
+
+        main_layout.addWidget(self._tabs)
+
+    def _baue_heu_tab(self) -> QWidget:
+        tab = QWidget()
+        layout = QVBoxLayout(tab)
+        layout.setContentsMargins(0, 10, 0, 0)
+        layout.setSpacing(10)
+
+        info = QLabel(
+            "Heu-Qualitätsstufen – werden im Rationsrechner als Grundfutter ausgewählt. "
+            "Nährwertbereiche nach GfE-Standard; bei der Berechnung wird der Mittelwert verwendet."
+        )
+        info.setObjectName("info_label")
+        info.setWordWrap(True)
+        layout.addWidget(info)
+
+        self.heu_tabelle = QTableWidget(0, 5)
+        self.heu_tabelle.setHorizontalHeaderLabels([
+            "Bezeichnung", "Energie (MJ/kg TS)", "Rohprotein (%)",
+            "NSC max (%)", "Beschreibung"
+        ])
+        hh = self.heu_tabelle.horizontalHeader()
+        hh.setStretchLastSection(True)
+        self.heu_tabelle.setColumnWidth(0, 270)
+        self.heu_tabelle.setColumnWidth(1, 170)
+        self.heu_tabelle.setColumnWidth(2, 150)
+        self.heu_tabelle.setColumnWidth(3, 100)
+        self.heu_tabelle.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.heu_tabelle.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.heu_tabelle.setSortingEnabled(True)
+        layout.addWidget(self.heu_tabelle)
+
+        return tab
+
     def _lade_daten(self):
         self._daten = database.alle_futtermittel()
         self._befuelle_tabelle(self._daten)
+        self._lade_heu_daten()
+
+    def _lade_heu_daten(self):
+        self.heu_tabelle.setSortingEnabled(False)
+        self.heu_tabelle.setRowCount(0)
+        for h in database.heu_qualitaeten():
+            row = self.heu_tabelle.rowCount()
+            self.heu_tabelle.insertRow(row)
+            self.heu_tabelle.setItem(row, 0, QTableWidgetItem(h["bezeichnung"]))
+            self.heu_tabelle.setItem(row, 1, QTableWidgetItem(
+                f"{h['energie_min']:.1f} – {h['energie_max']:.1f}"
+            ))
+            self.heu_tabelle.setItem(row, 2, QTableWidgetItem(
+                f"{h['rp_min_pct']:.1f} – {h['rp_max_pct']:.1f}"
+            ))
+            self.heu_tabelle.setItem(row, 3, QTableWidgetItem(
+                f"{h['zucker_staerke_max_pct']:.1f}"
+            ))
+            self.heu_tabelle.setItem(row, 4, QTableWidgetItem(h.get("beschreibung") or ""))
+        self.heu_tabelle.setSortingEnabled(True)
 
     def _befuelle_tabelle(self, daten):
+        self.tabelle.setSortingEnabled(False)  # während Befüllung deaktivieren
         self.tabelle.setRowCount(0)
         for fm in daten:
             row = self.tabelle.rowCount()
             self.tabelle.insertRow(row)
             ist_misch = fm.get("kategorie") == "Mischfutter"
             name_text = ("⚗ " if ist_misch else "") + fm["name"]
-            self.tabelle.setItem(row, 0, QTableWidgetItem(name_text))
+            name_item = QTableWidgetItem(name_text)
+            name_item.setData(Qt.ItemDataRole.UserRole, fm)  # fm-Daten an Zeile binden
+            # Unvollständige Analyse mit gelbem Hintergrund markieren
+            if not fm.get("analyse_vollstaendig") and not database.ist_analyse_vollstaendig(fm):
+                name_item.setBackground(QBrush(QColor("#FFF3CD")))
+                name_item.setToolTip(
+                    "Analyse unvollständig — Spurenelemente oder Energie fehlen.\n"
+                    "Ration mit diesem Produkt kann Unterversorgungen unterschätzen.")
+            self.tabelle.setItem(row, 0, name_item)
             self.tabelle.setItem(row, 1, QTableWidgetItem(fm.get("hersteller") or "–"))
             self.tabelle.setItem(row, 2, QTableWidgetItem(fm.get("kategorie") or ""))
 
@@ -602,6 +776,7 @@ class FuttermittelView(QWidget):
                     item = self.tabelle.item(row, col)
                     if item:
                         item.setBackground(farbe)
+        self.tabelle.setSortingEnabled(True)  # Sortierung wieder aktivieren
 
     def _filter(self):
         suche = self.suche_edit.text().lower()
@@ -620,10 +795,10 @@ class FuttermittelView(QWidget):
         row = self.tabelle.currentRow()
         if row < 0:
             return None
-        try:
-            return self._gefilterte[row]
-        except AttributeError:
-            return self._daten[row] if row < len(self._daten) else None
+        item = self.tabelle.item(row, 0)
+        if item is None:
+            return None
+        return item.data(Qt.ItemDataRole.UserRole)
 
     def _neu(self):
         dialog = FuttermittelDialog(parent=self)
@@ -655,7 +830,5 @@ class FuttermittelView(QWidget):
             f"'{fm['name']}' wirklich löschen?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
         if antwort == QMessageBox.StandardButton.Yes:
-            from database import get_connection
-            with get_connection() as conn:
-                conn.execute("UPDATE futtermittel SET aktiv=0 WHERE id=?", (fm["id"],))
+            database.deaktiviere_futtermittel(fm["id"])
             self._lade_daten()

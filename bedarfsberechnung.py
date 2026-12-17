@@ -3,8 +3,11 @@ Nährstoffbedarfsberechnung nach GfE (Gesellschaft für Ernährungsphysiologie)
 Empfehlungen zur Energie- und Nährstoffversorgung der Pferde, 6. Auflage
 """
 
+import logging
 from dataclasses import dataclass, field
 from typing import Optional
+
+log = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -22,7 +25,9 @@ class PferdeParameter:
     traechtigkeit: int = 0           # 0 = nein, 1..11 = Trächtigkeitsmonat
     laktation: int = 0               # 0 = nein, 1..6 = Laktationsmonat
     diagnosen: list = field(default_factory=list)
-        # mögliche Werte: EMS, Cushing, PSSM1, PSSM2, MIM, Hufrehe, COPD
+        # mögliche Werte: EMS, Cushing, PSSM1, PSSM2_MIM, Hufrehe, COPD
+        # PSSM2_MIM = klinischer Verdacht Muskelerkrankung / PSSM2 histopathol. / MFM
+        # PSSM1     = GYS1-Gentest positiv (einzig valider nicht-invasiver Test)
 
     # Individuelle Overrides (None = GfE-Standard)
     override_energie_mj:  Optional[float] = None
@@ -31,6 +36,9 @@ class PferdeParameter:
     override_nsc_max_pct: Optional[float] = None
     override_begruendung: Optional[str]   = None
     raufutter_min_kg:     Optional[float] = None   # Verhaltensminimum Raufutter
+    bcs:                  Optional[float] = None   # Body Condition Score 1–9 (Henneke), optional
+    weide_typ:     str   = "Kein_Weidegang"  # Kein_Weidegang | Paddock | Weidegang
+    weide_stunden: float = 0.0               # Stunden/Tag (nur bei Weidegang relevant)
 
 
 @dataclass
@@ -40,7 +48,10 @@ class Bedarfswerte:
     energie_mj: float = 0.0         # MJ ME/Tag
 
     # Protein
-    rp_g: float = 0.0               # Rohprotein g/Tag
+    rp_g: float = 0.0               # Rohprotein (XP) g/Tag – nur Orientierung (NRC 2007)
+    pcv_xp_g: float = 0.0           # praecaecal verdauliches Rohprotein g/Tag (GfE 2014)
+    energie_bcs_faktor: float = 1.0 # angewandte BCS-Korrektur auf die Energie
+    gfe_typ: str = ""               # GfE-Rassengruppe (Warmblut/Vollblut/Pony/Sonstige)
     lysin_g: float = 0.0            # g/Tag
     methionin_g: float = 0.0        # g/Tag
 
@@ -73,13 +84,19 @@ class Bedarfswerte:
     trockenmasse_kg: float = 0.0         # empfohlene TS-Aufnahme/Tag
     trockenmasse_quelle: str = "GfE Nährstoffbedarf"  # oder "Verhaltensminimum"
 
+    # Weide-Zusatzinfo (kein GfE-Bedarf, nur Hinweis)
+    weide_nsc_hinweis_g: float = 0.0
+    weide_warnung: bool = False
+
 
 # ---------------------------------------------------------------------------
 # Faktoren
 # ---------------------------------------------------------------------------
 
 # Nutzungs-Energiefaktoren (Multiplikator auf Erhaltungsbedarf)
-# Quelle: GfE 2014 – Erhaltung = 1.0, Freizeit/Weidegang = 1.10
+# Freizeit 1,10 = GfE-Haltungszuschlag ca. 10 % (Auslauf/Offenstall, AK Pferd
+# nach GfE 2014). Arbeit: Verhältnis Arbeit/Erhaltung lt. Gruber-Tab. 9
+# (500 kg: 66,1/79,8/99,8 zu 53,8 MJ = 1,23/1,48/1,86).
 NUTZUNGSFAKTOR_ENERGIE = {
     "Freizeit":        1.10,   # GfE: Erhaltung=1.0, Freizeit/Weidegang max. 1.10
     "Leichte_Arbeit":  1.25,   # angepasst nach unten wegen verschobener Skala
@@ -88,6 +105,15 @@ NUTZUNGSFAKTOR_ENERGIE = {
 }
 
 # Nutzungs-Proteinfaktoren
+# NRC 2007 Rohprotein-Bedarf (g CP/kg KGW) – nur Basis für die Lysinberechnung.
+NRC_CP_G_JE_KG = {
+    "Freizeit":        1.26,
+    "Leichte_Arbeit":  1.398,
+    "Mittlere_Arbeit": 1.536,
+    "Schwere_Arbeit":  1.724,
+}
+LYSIN_ANTEIL_NRC_CP = 0.043   # NRC 2007: Lysin = 4,3 % des CP-Bedarfs
+
 NUTZUNGSFAKTOR_PROTEIN = {
     "Freizeit":        1.10,
     "Leichte_Arbeit":  1.15,
@@ -95,9 +121,8 @@ NUTZUNGSFAKTOR_PROTEIN = {
     "Schwere_Arbeit":  1.60,   # K3: GfE-Soll 1200-1500g/600kg → 1344g ✅
 }
 
-# Rasse-/Typ-Korrekturfaktor auf Erhaltungsenergie
-# Grundlage: GfE 2014, angepasst nach Literatur zu rassetypischen Erhaltungsbedarfen.
-# Faktor wird auf den Basiserhaltungsbedarf (MJ ME/Tag) multipliziert.
+# Rasse-/Typ-Korrekturfaktor (Vorversion) – wird für die Energie NICHT mehr
+# verwendet (Ersatz: GFE_ME_ERHALTUNG / gfe_typ). Nur noch als Rassenliste.
 RASSENFAKTOR_ENERGIE = {
     # ── Warmblut (Sportpferde, europäische Reitpferde) ─────────────
     "Warmblut (allgemein)": 1.00,
@@ -162,6 +187,106 @@ RASSENFAKTOR_ENERGIE = {
 
 
 # ---------------------------------------------------------------------------
+# GfE 2014 – Versorgungsempfehlungen Erhaltung je Tier und Tag
+# Quelle: LWK NRW, "Empfehlungen Pferdefütterung" (nach GfE 2014), Tabellen
+# 100–800 kg Lebendmasse. Zwischenwerte linear interpoliert; außerhalb
+# 100–800 kg über KM^0,75 vom Randwert skaliert (GfE-Werte folgen KM^0,75).
+# ---------------------------------------------------------------------------
+GFE_LM_STUETZSTELLEN = (100, 200, 300, 400, 500, 600, 700, 800)
+GFE_ERHALTUNG = {
+    "pcv_xp_g":    (95, 160, 215, 270, 315, 365, 410, 450),
+    "calcium_g":   (5.2, 8.7, 11.9, 14.7, 17.4, 19.9, 22.4, 24.7),
+    "phosphor_g":  (3.6, 6.0, 8.2, 10.1, 12.0, 13.7, 15.4, 17.0),
+    "magnesium_g": (1.7, 2.8, 3.8, 4.8, 5.6, 6.5, 7.3, 8.0),
+    "natrium_g":   (0.9, 1.4, 2.0, 2.4, 2.9, 3.3, 3.7, 4.1),
+    "kalium_g":    (4.4, 7.4, 10.0, 12.4, 14.7, 16.8, 18.9, 20.9),
+    "chlorid_g":   (0.5, 0.8, 1.1, 1.3, 1.6, 1.8, 2.0, 2.2),
+    "eisen_mg":    (125, 215, 290, 360, 425, 485, 545, 600),
+    "kupfer_mg":   (30, 55, 70, 90, 105, 120, 135, 150),
+    "zink_mg":     (125, 215, 290, 360, 425, 485, 545, 600),
+    "mangan_mg":   (125, 215, 290, 360, 425, 485, 545, 600),
+    "selen_mg":    (0.30, 0.55, 0.70, 0.90, 1.05, 1.20, 1.35, 1.50),
+    "jod_mg":      (0.50, 0.80, 1.10, 1.35, 1.60, 1.80, 2.05, 2.25),
+    "vit_a_ie":    (4500, 8000, 11000, 13500, 16000, 18000, 20500, 22500),
+    "vit_d_ie":    (900, 1600, 2200, 2700, 3200, 3600, 4100, 4500),
+    "vit_e_mg":    (160, 270, 360, 450, 530, 610, 680, 750),
+    "vit_b1_mg":   (10, 15, 20, 25, 30, 35, 40, 45),
+}
+
+
+def gfe_tabellenwert(feld: str, kgw: float) -> float:
+    """GfE-2014-Erhaltungsempfehlung für ein Feld bei kgw kg Lebendmasse."""
+    xs, ys = GFE_LM_STUETZSTELLEN, GFE_ERHALTUNG[feld]
+    if kgw <= xs[0]:
+        return ys[0] * (kgw / xs[0]) ** 0.75
+    if kgw >= xs[-1]:
+        return ys[-1] * (kgw / xs[-1]) ** 0.75
+    for i in range(len(xs) - 1):
+        if xs[i] <= kgw <= xs[i + 1]:
+            t = (kgw - xs[i]) / (xs[i + 1] - xs[i])
+            return ys[i] + t * (ys[i + 1] - ys[i])
+    return ys[-1]
+
+
+# GfE 2014: ME-Erhaltung MJ/kg KM^0,75 nach Rassengruppe (Kienzle et al. 2010)
+GFE_ME_ERHALTUNG = {
+    "Warmblut": 0.52,
+    "Vollblut": 0.64,
+    "Pony":     0.40,
+    "Sonstige": 0.45,   # GfE: 0,40–0,50 → Mitte [Annahme]
+}
+
+# pcv XP: Verhältnis Arbeit/Erhaltung aus Gruber-Tab. 9 (500 kg: 321/352/395/475 g)
+GFE_PCV_ARBEIT = {
+    "Freizeit":        1.0,
+    "Leichte_Arbeit":  352 / 321,
+    "Mittlere_Arbeit": 395 / 321,
+    "Schwere_Arbeit":  475 / 321,
+}
+
+_GFE_WARMBLUT = {
+    "Warmblut (allgemein)", "Hannoveraner", "Holsteiner", "Westfale",
+    "Oldenburger", "Trakehner", "KWPN", "Bayerisches Warmblut",
+    "Schwedisches Warmblut", "Selle Français", "Österreichisches Warmblut",
+    "Warmblut",
+}
+_GFE_VOLLBLUT = {"Vollblut (Thoroughbred)", "Vollblut"}
+_GFE_PONY = {
+    "Pony (allgemein)", "Deutsches Reitpony", "Connemara", "New Forest Pony",
+    "Lewitzer", "Dülmener", "Fjordpferd", "Welsh Pony", "Exmoor Pony",
+    "Isländer", "Shetland Pony", "Pony",
+}
+
+
+def gfe_typ(rasse: str) -> str:
+    """Ordnet eine Rasse einer GfE-Gruppe zu (Warmblut/Vollblut/Pony/Sonstige)."""
+    if rasse in _GFE_WARMBLUT:
+        return "Warmblut"
+    if rasse in _GFE_VOLLBLUT:
+        return "Vollblut"
+    if rasse in _GFE_PONY:
+        return "Pony"
+    return "Sonstige"
+
+
+def bcs_energiefaktor(bcs: Optional[float], alter_jahre: float) -> float:
+    """Energie-Korrektur nach Body Condition Score (1–9).
+    Zielbereich nach Gruber (LfL): BCS 5, alte Pferde 5–6.
+    GfE/Gruber nennen keinen Zahlenfaktor ("entsprechend korrigieren"),
+    daher [Annahme]: je BCS-Punkt außerhalb des Zielbereichs ±5 %, max. ±15 %."""
+    if bcs is None or bcs <= 0:
+        return 1.0
+    ziel_min, ziel_max = (5.0, 6.0) if alter_jahre >= 20 else (5.0, 5.0)
+    if bcs > ziel_max:
+        abw = -(bcs - ziel_max)
+    elif bcs < ziel_min:
+        abw = ziel_min - bcs
+    else:
+        return 1.0
+    return max(0.85, min(1.15, 1.0 + 0.05 * abw))
+
+
+# ---------------------------------------------------------------------------
 # Kernberechnung
 # ---------------------------------------------------------------------------
 
@@ -172,7 +297,6 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     """
     b = Bedarfswerte()
     kgw = p.gewicht_kg
-    rf = RASSENFAKTOR_ENERGIE.get(p.rasse_typ, 1.0)
 
     # ----------------------------------------------------------------
     # 1. TROCKENMASSE-Aufnahme (GfE: 1,5–2% des KGW/Tag als TS)
@@ -192,9 +316,13 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
 
     # ----------------------------------------------------------------
     # 2. ENERGIE (MJ ME/Tag)
-    # Erhaltungsbedarf: GfE 2014 (6. Aufl.) E_erh = 0.53 * KGW^0.75 * rf
+    # GfE 2014: E_erh = f_typ × KM^0,75 (MJ ME); f_typ Warmblut 0,52,
+    # Engl. Vollblut 0,64, Pony 0,40, sonstige Rassen 0,40–0,50 (Kienzle et al.
+    # 2010, in GfE 2014; Tabellen LWK NRW / AK Pferd). Für "Sonstige" wird die
+    # Mitte 0,45 verwendet [Annahme]; Gruber-Tab. 9 (800 kg sonstige) ≈ 0,446.
     # ----------------------------------------------------------------
-    e_erhalt = 0.53 * (kgw ** 0.75) * rf
+    b.gfe_typ = gfe_typ(p.rasse_typ)
+    e_erhalt = GFE_ME_ERHALTUNG[b.gfe_typ] * (kgw ** 0.75)
 
     nf_e = NUTZUNGSFAKTOR_ENERGIE.get(p.nutzung, 1.2)
     b.energie_mj = e_erhalt * nf_e
@@ -224,32 +352,43 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     if p.geschlecht == "Hengst" and p.nutzung != "Freizeit":
         b.energie_mj *= 1.10
 
-    # ----------------------------------------------------------------
-    # 3. ROHPROTEIN (g/Tag)
-    # GfE 2014: Erhaltung ~1,26 g nXP/kg KGW → 1.4 g RP/kg KGW (RP-Bedarf
-    # ist NICHT rassespezifisch – nur Energiebedarf wird mit rf skaliert)
-    # ----------------------------------------------------------------
-    nf_p = NUTZUNGSFAKTOR_PROTEIN.get(p.nutzung, 1.1)
-    b.rp_g = 1.4 * kgw * nf_p
+    # BCS-Korrektur (optional)
+    b.energie_bcs_faktor = bcs_energiefaktor(p.bcs, p.alter_jahre)
+    b.energie_mj *= b.energie_bcs_faktor
 
+    # ----------------------------------------------------------------
+    # 3. PROTEIN
+    # Maßstab GfE 2014: praecaecal verdauliches Rohprotein (pcv XP).
+    # Erhaltung lt. GfE-Tabelle (≈ 3 g pcv XP/kg KM^0,75; 500 kg: 315 g).
+    # Arbeitszuschläge: Verhältnis Arbeit/Erhaltung aus Gruber-Tab. 9 (DXP,
+    # GfE 1994/2014): leicht 1,10, mittel 1,23, schwer 1,48.
+    # Rohprotein (XP) wird nur noch als Orientierung nach NRC 2007 berechnet.
+    # ----------------------------------------------------------------
+    b.pcv_xp_g = gfe_tabellenwert("pcv_xp_g", kgw) * GFE_PCV_ARBEIT.get(p.nutzung, 1.0)
+    b.rp_g = NRC_CP_G_JE_KG.get(p.nutzung, 1.26) * kgw
+
+    # Zuschläge (nicht aus GfE-Quellen belegt, aus Vorversion übernommen)
+    prot_faktor = 1.0
     if p.laktation >= 1:
-        b.rp_g *= 1.40 if p.laktation <= 3 else 1.20
+        prot_faktor *= 1.40 if p.laktation <= 3 else 1.20
     if p.traechtigkeit >= 9:
-        b.rp_g *= 1.20
+        prot_faktor *= 1.20
     if p.alter_jahre < 2:
-        b.rp_g *= 1.30
+        prot_faktor *= 1.30
     elif p.alter_jahre < 3:   # K5: 2-3J noch aktiver Muskelaufbau
-        b.rp_g *= 1.10
+        prot_faktor *= 1.10
+    if p.geschlecht == "Hengst":   # K4
+        prot_faktor *= 1.05
+    b.pcv_xp_g *= prot_faktor
+    b.rp_g     *= prot_faktor
 
-    # K4: Hengst – leicht erhöhter RP-Bedarf (Spermaproduktion + Muskelaufbau)
-    if p.geschlecht == "Hengst":
-        b.rp_g *= 1.05
-
-    # Lysin: direkt über KGW (0.043 * RP-Brutto war ~2.5x zu hoch, da GfE-Faktor
-    # sich auf verdauliches Protein nXP bezieht, nicht auf Brutto-RP)
-    b.lysin_g = 0.030 * kgw * nf_p
-    # Methionin analog: robuste KGW-basierte Formel
-    b.methionin_g = 0.014 * kgw * nf_p
+    # Lysin: GfE nennt keinen Bedarfswert → Fallback NRC 2007:
+    # Lysin = 4,3 % des NRC-CP-Bedarfs (500 kg Erhaltung: 27,1 g).
+    # [Annahme] Nutzung "Freizeit" = NRC-Erhaltung (Durchschnitt).
+    b.lysin_g = LYSIN_ANTEIL_NRC_CP * NRC_CP_G_JE_KG.get(p.nutzung, 1.26) * kgw
+    # Methionin: weder NRC 2007 noch GfE 2014 nennen einen Bedarf. Der Wert
+    # 0,014 g/kg KGW ist ein ungeprüfter Orientierungswert (kein Bedarfswert).
+    b.methionin_g = 0.014 * kgw * NUTZUNGSFAKTOR_PROTEIN.get(p.nutzung, 1.1)
 
     # K4: Lysin/Methionin-Zuschlag Hengst (nach Basisberechnung anwenden)
     if p.geschlecht == "Hengst":
@@ -257,26 +396,20 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         b.methionin_g *= 1.05
 
     # ----------------------------------------------------------------
-    # 4. MINERALSTOFFE
+    # 4. MINERALSTOFFE – GfE 2014, Erhaltung (Tabelle 100–800 kg, LWK NRW).
+    # Gruber-Tab. 18: für leichte bis schwere Arbeit gleiche Werte; Ergänzung
+    # nur bei Na/Cl wegen Schweißverlust (über Salz/Leckstein). GfE nennt dafür
+    # keinen festen Wert → bisherige Na-Zuschläge (×2 / ×3) beibehalten [Annahme].
     # ----------------------------------------------------------------
-    # Calcium (g/Tag): GfE Erhaltung 0.04 g/kg KGW
-    b.calcium_g   = 0.040 * kgw
-    b.phosphor_g  = 0.028 * kgw
-    b.magnesium_g = 0.015 * kgw
-    b.natrium_g   = 0.020 * kgw
-    b.kalium_g    = 0.050 * kgw
-
-    # Zuschläge Arbeit
+    b.calcium_g   = gfe_tabellenwert("calcium_g", kgw)
+    b.phosphor_g  = gfe_tabellenwert("phosphor_g", kgw)
+    b.magnesium_g = gfe_tabellenwert("magnesium_g", kgw)
+    b.natrium_g   = gfe_tabellenwert("natrium_g", kgw)
+    b.kalium_g    = gfe_tabellenwert("kalium_g", kgw)
     if p.nutzung == "Mittlere_Arbeit":
-        b.calcium_g   *= 1.30
-        b.phosphor_g  *= 1.25
-        b.magnesium_g *= 1.30
-        b.natrium_g   *= 2.00
+        b.natrium_g *= 2.00
     elif p.nutzung == "Schwere_Arbeit":
-        b.calcium_g   *= 1.50
-        b.phosphor_g  *= 1.40
-        b.magnesium_g *= 1.50
-        b.natrium_g   *= 3.00
+        b.natrium_g *= 3.00
 
     # Laktation
     if p.laktation >= 1:
@@ -295,40 +428,46 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     # ----------------------------------------------------------------
     # 5. SPURENELEMENTE (mg/Tag)
     # ----------------------------------------------------------------
-    b.eisen_mg   = 0.75 * kgw * nf_e      # GfE 2014: 40–50 mg/kg TS × ~1,5 % KM-Aufnahme
-                                           # 500 kg Freizeit: 0.75×500×1.0 = 375 mg/Tag
-    b.kupfer_mg  = max(100, 0.12 * kgw)
-    b.zink_mg    = max(400, 0.40 * kgw)
-    b.mangan_mg  = max(400, 0.40 * kgw)
-    b.selen_mg   = max(0.5,  0.0015 * kgw)   # K2: Min 0.5 statt 1.0 – Toxgrenze Kleinpferde
-    b.jod_mg     = max(3.5,  0.003 * kgw)
-    b.kobalt_mg  = max(0.5,  0.0005 * kgw)
+    # GfE 2014 (Tabelle 100–800 kg, LWK NRW); laut Gruber-Tab. 20 gleich für
+    # Erhaltung und Arbeit. Kobalt fehlt in der GfE-Tabelle → Gruber 0,5 mg
+    # bei 600 kg, über KM^0,75 skaliert.
+    b.eisen_mg   = gfe_tabellenwert("eisen_mg", kgw)
+    b.kupfer_mg  = gfe_tabellenwert("kupfer_mg", kgw)
+    b.zink_mg    = gfe_tabellenwert("zink_mg", kgw)
+    b.mangan_mg  = gfe_tabellenwert("mangan_mg", kgw)
+    b.selen_mg   = gfe_tabellenwert("selen_mg", kgw)
+    b.jod_mg     = gfe_tabellenwert("jod_mg", kgw)
+    b.kobalt_mg  = 0.5 * (kgw / 600.0) ** 0.75
 
-    if p.nutzung in ("Mittlere_Arbeit", "Schwere_Arbeit"):
-        b.kupfer_mg  *= 1.25
-        b.zink_mg    *= 1.30
-        b.mangan_mg  *= 1.25
-
-    # MIM: erhöhter Vit-E und Se-Bedarf
-    if "MIM" in p.diagnosen or "PSSM2" in p.diagnosen:
+    # PSSM2_MIM: erhöhter Vit-E und Se-Bedarf
+    if "PSSM2_MIM" in p.diagnosen:
         b.selen_mg   *= 1.50
         b.kupfer_mg  *= 1.20
 
     # ----------------------------------------------------------------
     # 6. VITAMINE
     # ----------------------------------------------------------------
-    b.vit_a_ie   = 44 * kgw      # IE/Tag
-    b.vit_d_ie   = 6.6 * kgw
-    b.vit_e_mg   = 1.0 * kgw
+    # GfE 2014 (Tabelle LWK NRW): A, D, E, B1 Erhaltung.
+    # Vit E: doppelte Menge bei sportlicher Beanspruchung (Gruber-Tab. 22:
+    # alle Arbeitsstufen ×2). B1: doppelte Menge bei sportlich beanspruchten
+    # Pferden (LWK-Fußnote) → hier ebenfalls für alle Arbeitsstufen [Annahme].
+    # Vit A Trächtigkeit/Laktation: kein GfE-Wert in den Quellen → NRC 2007
+    # (60 IE/kg KGW) als Fallback.
+    arbeit = p.nutzung in ("Leichte_Arbeit", "Mittlere_Arbeit", "Schwere_Arbeit")
+    b.vit_a_ie = gfe_tabellenwert("vit_a_ie", kgw)
+    if p.traechtigkeit > 0 or p.laktation > 0:
+        b.vit_a_ie = max(b.vit_a_ie, 60 * kgw)
+    b.vit_d_ie = gfe_tabellenwert("vit_d_ie", kgw)
+    b.vit_e_mg = gfe_tabellenwert("vit_e_mg", kgw) * (2.0 if arbeit else 1.0)
 
-    if p.nutzung in ("Mittlere_Arbeit", "Schwere_Arbeit"):
-        b.vit_e_mg *= 2.0
+    if "PSSM2_MIM" in p.diagnosen:
+        b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei Myopathie
 
-    if "MIM" in p.diagnosen:
-        b.vit_e_mg = max(b.vit_e_mg, 2000)  # min. 2000 mg/Tag bei MIM
-
-    b.vit_b1_mg  = 0.030 * kgw
-    b.biotin_mcg = 0.16 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
+    b.vit_b1_mg  = gfe_tabellenwert("vit_b1_mg", kgw) * (2.0 if arbeit else 1.0)
+    # Kein GfE-Mindestbedarf für gesunde Pferde (Darmsynthese);
+    # Koeffizient 3.0 × KGW = 1.5 mg/Tag als praxisnahe Vergleichsbasis.
+    # Therapeutisch bei Huf-/Hufhorn-Problemen: mind. 20.000 µg = 20 mg/Tag.
+    b.biotin_mcg = 3.0 * kgw    # µg/Tag; bei Hufproblemen mind. 20.000 µg
 
     # ----------------------------------------------------------------
     # 7. SENIOREN-ANPASSUNG (> 20 Jahre)
@@ -337,6 +476,7 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
     # ----------------------------------------------------------------
     if p.alter_jahre >= 20:
         b.rp_g        *= 1.15   # geringere RP-Verdaulichkeit ab 20 Jahren
+        b.pcv_xp_g    *= 1.15   # (Faktor unbelegt, aus Vorversion)
         b.lysin_g     *= 1.15
         b.methionin_g *= 1.15
         b.phosphor_g  *= 1.10   # leicht reduzierte P-Verfügbarkeit
@@ -345,24 +485,23 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
 
     # ----------------------------------------------------------------
     # 8. SONDERGRENZEN bei Erkrankungen
+    # NSC-/Stärke-Limits sammeln; min() = restriktivster Wert gewinnt (BUG-D01/D02)
     # ----------------------------------------------------------------
+    _nsc: list = []
+    _st:  list = []
+
     if any(d in p.diagnosen for d in ("EMS", "Cushing")):
-        b.nsc_max_pct = 10.0    # max. 10% NSC der TS
-        b.stärke_max_pct = 8.0
-
+        _nsc.append(10.0); _st.append(8.0)
     if "PSSM1" in p.diagnosen:
-        b.nsc_max_pct = 10.0
-        b.stärke_max_pct = 5.0   # sehr strikt bei PSSM Typ 1
-
-    if "PSSM2" in p.diagnosen or "MIM" in p.diagnosen:
-        b.nsc_max_pct = 15.0
-        b.stärke_max_pct = 10.0
-
-    # Hufrehe: NSC-Limit identisch zu EMS (Hauptrisikofaktor: Zuckerzufuhr)
+        _nsc.append(10.0); _st.append(5.0)   # strengstes Stärke-Limit
+    if "PSSM2_MIM" in p.diagnosen:
+        _nsc.append(15.0); _st.append(10.0)
     if "Hufrehe" in p.diagnosen:
-        b.nsc_max_pct = 10.0
-        b.stärke_max_pct = 8.0
+        _nsc.append(10.0); _st.append(8.0)
         b.biotin_mcg = max(b.biotin_mcg, 20000)  # Biotinbedarf bei Hufproblemen
+
+    if _nsc: b.nsc_max_pct    = min(_nsc)
+    if _st:  b.stärke_max_pct = min(_st)
 
     # ----------------------------------------------------------------
     # 9. INDIVIDUELLE OVERRIDES (überschreiben GfE-Berechnung)
@@ -373,6 +512,8 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         b.rp_g = p.override_rp_g
     if p.override_selen_mg is not None:
         b.selen_mg = p.override_selen_mg
+    # HINWEIS: Override überschreibt auch diagnosebasierte Limits (PSSM1 etc.)
+    # Nur verwenden wenn Tierarzt explizit anderen Wert vorgibt.
     if p.override_nsc_max_pct is not None:
         b.nsc_max_pct = p.override_nsc_max_pct
 
@@ -382,6 +523,18 @@ def berechne_bedarf(p: PferdeParameter) -> Bedarfswerte:
         if raufutter_ts > b.trockenmasse_kg:
             b.trockenmasse_kg = raufutter_ts
             b.trockenmasse_quelle = "Verhaltensminimum"
+
+    # ----------------------------------------------------------------
+    # 10. WEIDE — NSC-Schätzung aus Weidestunden
+    # Faustregel: Weidegras enthält ~20% NSC in der TS, ca. 2 kg TS/h
+    # ----------------------------------------------------------------
+    if p.weide_typ == "Weidegang" and p.weide_stunden > 0:
+        b.weide_nsc_hinweis_g = p.weide_stunden * 2.0 * 0.20 * 1000  # g NSC
+        b.weide_warnung = any(d in p.diagnosen for d in
+                               ("EMS", "Cushing", "Hufrehe", "PSSM1"))
+    else:
+        b.weide_nsc_hinweis_g = 0.0
+        b.weide_warnung = False
 
     return b
 

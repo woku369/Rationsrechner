@@ -1,11 +1,38 @@
-# Gurktaler Pferdefutter-Rationsrechner — Roadmap
+# Rationsrechner für Pferde — Roadmap
 
-> Stand: März 2026  
+> Stand: März 2026 | v0.7
 > Repository: https://github.com/woku369/Rationsrechner
 
 ---
 
-## Aktueller Stand (v0.3 — März 2026)
+## Designphilosophie
+
+Diese vier Prinzipien leiten alle Implementierungsentscheidungen:
+
+**1. Konservative Schätzung bei Unsicherheit.**
+Wenn Daten fehlen oder ungenau sind (Heuqualität ohne Analyse, Diagnose ohne
+gesichertes Labor), lieber leicht zu viel Bedarf ausweisen als zu wenig.
+Ein Besitzer der etwas zu viel ergänzt schadet weniger als einer der eine
+Unterversorgung nicht sieht.
+
+**2. Transparenz statt Pseudopräzision.**
+Schätzwerte klar kennzeichnen — nicht verstecken, aber auch nicht dramatisieren.
+Heuqualitäten sind Richtwerte aus DLG-Tabellen; Abweichungen von ±15–20%
+bei Energie und ±30% bei Spurenelementen sind ohne eigene Analyse möglich.
+
+**3. Niedrigschwellige Diagnose-Eingabe.**
+Diagnose-Felder sind kein tierärztliches Formular. Sie erfassen was der
+Besitzer weiss oder der Tierarzt sinngemäss gesagt hat. Der Rationsrechner
+berechnet daraus das Beste. Diagnoseverantwortung liegt beim Tierarzt.
+
+**4. Offen für Verbesserung.**
+Wenn eine Heuanalyse reinkommt, kann sie eingepflegt werden. Wenn ein
+Tierarzt eine gesicherte Diagnose stellt, kann die Differenzierung folgen.
+Die App wächst mit der Datenlage mit.
+
+---
+
+## Aktueller Stand (v0.7 — März 2026)
 
 | Modul | Status |
 |---|---|
@@ -19,340 +46,220 @@
 | Optimierungsassistent (3-Varianten-Vergleich) | ✅ fertig |
 | Export XLSX + PDF (inkl. Diff-%) | ✅ fertig |
 | Erhebungsblatt PDF (Leerformular) | ✅ fertig |
-| Eisen in allen Ausgaben | ✅ fertig |
+| Winter/Sommer/Ganzjahr-Saisonrationen | ✅ fertig (v0.4) |
+| Gedämpftes Heu in Qualitäten (Auto-Seeding) | ✅ fertig (v0.4) |
+| Stockmass (cm) + Rassenindex-Bewertung (KI) | ✅ fertig (v0.4) |
+| Preis/kg aller Futtermittel + Rationskostenberechnung | ✅ fertig (v0.4) |
+| Fehler-Logging (APPDATA\Rationsrechner\error.log) | ✅ fertig (v0.5) |
+| Ca:P-Verhältnis als Kennzahl + Warnhinweis | ✅ fertig (v0.5) |
+| Methionin + Biotin im Nährstoffvergleich | ✅ fertig (v0.5) |
+| Weide-Assistent (Paddock/Weidegang, NSC-Schätzung) | ✅ fertig (v0.5) |
+| Futtermittel-Vollständigkeitsflag (gelbe Markierung) | ✅ fertig (v0.5) |
+| Antagonismen-Erkennung im Optimierungsassistenten | ✅ fertig (v0.5) |
+| Automatische pytest-Tests (19 Tests) | ✅ fertig (v0.5) |
+| Rationsverläufe (Snapshot-Speicherung + Dialog) | ✅ fertig (v0.5) |
+| Stallzettel PDF (druckbarer Fütterungsplan) | ✅ fertig (v0.5) |
+| PSSM2_MIM Konsolidierung + min()-NSC-Logik | ✅ fertig (v0.6) |
+| Kalium im Nährstoffvergleich + EMS/PPID-Warnung | ✅ fertig (v0.6) |
+| Validierungsschicht (validierung.py) | ✅ fertig (v0.6) |
+| pytest-Tests auf 33 erweitert (test_optimierung.py) | ✅ fertig (v0.6) |
+| Win64-Standalone-EXE (PyInstaller onefile) | ✅ fertig (v0.6) |
+| Stallzettel-Export Crash-Fix | ✅ fertig (v0.6) |
+| Methionin in heu_als_position() | ✅ fertig (v0.6) |
+| Bedienungsanleitung (ANLEITUNGEN.md + Sidebar-Tab) | ✅ fertig (v0.6) |
+| Erhebungsblatt v2 (2-seitig: Bestand + Analyse-Abschnitt) | ✅ fertig (v0.7) |
+| Ist/Plan/Archiv-Workflow (DB-Status + Timeline-Dialog) | ✅ fertig (v0.7) |
+| Status-Badge im Rationsrechner (Ist / Plan / Archiv-Label) | ✅ fertig (v0.7) |
+| Vorher/Nachher-PDF Export (Ist vs. Plan + Änderungsübersicht) | ✅ fertig (v0.7) |
+| Globaler Exception-Handler (Fehler-Dialog + Log bei EXE-Crash) | ✅ fertig (v0.7) |
+| pytest-Tests auf 35 erweitert | ✅ fertig (v0.7) |
+| hiddenimports aller Views in PyInstaller-Spec | ✅ fertig (v0.7) |
+| DB-Schicht-Refaktorierung: direkte conn.execute() in Views → database.*-Funktionen | ✅ fertig (v0.7.2) |
+| pytest-Tests auf 60 erweitert (test_stockmass_validierung.py) | ✅ fertig (v0.7.2) |
 
 ---
 
-## Phase 1 — Win64-Standalone-App (nächster Schritt)
+## Phase 1 — Stabilität & Fachliche Grundlagen (Q2 2026)
 
-### Ziel
-Die Anwendung soll als **einzelne `.exe`-Datei** (oder portables Verzeichnis)
-ohne Python-Installation auf jedem Windows-10/11-PC (64-Bit) lauffähig sein.
+**Ziel:** Produktionsreife für den ersten Kunden-Build.
 
-### Werkzeug: PyInstaller
+### 1.1 Bugfixes ✅ erledigt
+- [x] BUG-01: None-TypeError bei traechtigkeit/laktation (rations_view.py)
+- [x] BUG-02: energie_pro_kg_heu falscher Divisor (optimierung.py)
 
+### 1.2 Fehler-Logging ✅ v0.5
+
+### 1.3 Fachliche Kennzahlen
+- [x] Ca:P-Verhältnis, Methionin, Biotin — v0.5
+- [x] **Kalium** im Vergleich anzeigen (relevant bei EMS/PPID) — v0.6
+
+### 1.4 Weide-Assistent ✅ v0.5
+
+### 1.5 Futtermittel-Vollständigkeitsflag ✅ v0.5
+
+### 1.6 Diagnose-Konsolidierung — v0.6 ✅
+- [x] PSSM2 + MIM zu einem Eintrag zusammengefasst ("PSSM2_MIM")
+- [x] NSC-Limit-Logik: strengstes Limit gewinnt bei Mehrfachdiagnosen (BUG-D01/D02)
+- [x] Vit-E-Zuschlag auch bei PSSM2_MIM (BUG-D04)
+- [x] Ungültige Kombination PSSM1+PSSM2 gesperrt
+
+### 1.7 Validierungsschicht — v0.6 ✅
+- [x] validierung.py: biologisch unmögliche Kombinationen geprüft
+- [x] Hinweise im UI (kunden_view.py)
+
+### 1.8 Automatische Tests
+- [x] pytest, test_bedarfsberechnung.py (17 Tests), test_rationsrechner.py (5 Tests) — v0.5/v0.6
+- [x] tests/test_optimierung.py (11 Tests) — v0.6
+- [x] **35 Tests gesamt** (v0.7)
+- [ ] GitHub Actions Workflow
+
+### 1.9 Win64-Standalone-EXE (PyInstaller) — v0.6 ✅
+- [x] DB-Pfad auf APPDATA\Rationsrechner\ umgeleitet (frozen-Mode)
+- [x] rationsrechner.spec finalisiert
+- [x] Erster stabiler Build (57.8 MB) + Stallzettel-Crash-Fix
+
+#### DB-Pfad im frozen-Mode (database.py)
+```python
+import sys
+if getattr(sys, 'frozen', False):
+    DB_PATH = Path(os.environ.get("APPDATA", "")) / "Rationsrechner" / "rationsrechner.db"
+else:
+    DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
 ```
-pip install pyinstaller
-pyinstaller --onefile --windowed --icon=assets/icon.ico --name "Rationsrechner" main.py
-```
 
-#### Wichtige PyInstaller-Optionen
-
-| Option | Bedeutung |
-|---|---|
-| `--onefile` | Alles in eine einzige `.exe` packen |
-| `--windowed` | Kein schwarzes Konsolenfenster |
-| `--icon` | Programm-Icon (`.ico`, 256×256) |
-| `--add-data "views;views"` | `views/`-Paket explizit einbinden |
-| `--add-data "rationsrechner.db;."` | Datenbank mitliefern (Seed-Daten) |
-| `--hidden-import PyQt6.sip` | Manchmal nötig bei PyQt6 |
-
-#### Bekannte Stolperstellen
-
-1. **UNC-Pfad als CWD** — bereits in `main.py` abgefangen (`os.chdir` auf lokales Profil).  
-   PyInstaller extrahiert die App nach `%TEMP%\_MEIXXXXX` — absoluter Pfad, kein Problem.
-
-2. **Datenbankpfad** — `database.py` benutzt:
-   ```python
-   DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
-   ```
-   Im gebundenen Modus ist `__file__` der temporäre Extraktionspfad.  
-   **Lösung:** DB-Pfad auf persistenten Benutzerordner umleiten:
-   ```python
-   import sys
-   if getattr(sys, 'frozen', False):
-       DB_PATH = Path(os.environ.get("APPDATA","")) / "Rationsrechner" / "rationsrechner.db"
-   else:
-       DB_PATH = Path(os.path.abspath(__file__)).parent / "rationsrechner.db"
-   ```
-
-3. **Seed-Daten vs. Benutzerdaten** — Die `.db` im Bundle enthält nur Stammdaten.  
-   Beim ersten Start wird sie nach `APPDATA\Rationsrechner\` kopiert (sofern noch nicht vorhanden).
-
-4. **reportlab & openpyxl** — werden von PyInstaller automatisch erkannt, solange sie im `venv` installiert sind.
-
-5. **Qt-Plugins** — PyInstaller bündelt Qt-Plattform-DLLs automatisch mit; kein `platforms/qwindows.dll`-Fehler zu erwarten.
-
-#### Empfohlener Build-Workflow
-
+#### Build-Workflow
 ```bat
-:: Im Projektverzeichnis (lokaler Pfad empfohlen wegen UNC-Einschränkungen):
 xcopy /E /I "\\100.121.103.107\Gurktaler Daten\Rationsrechner" "C:\Build\Rationsrechner"
 cd C:\Build\Rationsrechner
-python -m venv .venv
 .venv\Scripts\activate
-pip install -r requirements.txt
 pip install pyinstaller
-pyinstaller rationsrechner.spec   :: nach erstem manuellen Build
+pyinstaller rationsrechner.spec
 ```
 
-#### `rationsrechner.spec` (nach erstem Lauf anpassen)
-
-```python
-# rationsrechner.spec
-a = Analysis(
-    ['main.py'],
-    pathex=['.'],
-    datas=[
-        ('views', 'views'),
-        ('rationsrechner.db', '.'),
-        ('assets', 'assets'),   # Icon, ggf. Logos
-    ],
-    hiddenimports=['PyQt6.sip'],
-    ...
-)
-```
-
-#### Installer (optional): NSIS oder Inno Setup
-
-Für eine "echte" Installations-`.exe` mit Desktop-Verknüpfung:
-
-```
-Inno Setup → einzelne Input-`.exe` → Output: `Rationsrechner_Setup_v1.0.exe`
-```
-
----
-
-## Phase 2 — Qualität & Stabilität (Q2 2026)
-
-- [ ] **requirements.txt** vervollständigen (`PyQt6`, `openpyxl`, `reportlab`, Versionen pinnen)
-- [ ] **Automatische Tests** — `pytest` für Bedarfsberechnung (K1–K6 Regressionen)
-- [ ] **Fehler-Logging** in `APPDATA\Rationsrechner\error.log` (statt stiller Ausnahmen)
-- [ ] **Auto-Backup** der DB vor jedem Update auf neue Schema-Version
-- [ ] **Icons & Branding** — Programm-Icon, Splash-Screen
-- [ ] **Versionsnummer** im Titel / Über-Dialog
-
----
-
-## Phase 3 — Fachliche Erweiterungen (Q3 2026)
-
-- [ ] **Vitamin-D-Bedarf** (Stallhaltung vs. Weide, Sonnenexposition)
-- [ ] **Vitamin B1 / Biotin** im Vergleich anzeigen
-- [ ] **Methionin** im Vergleich anzeigen
-- [ ] **Ca:P-Verhältnis** als eigene Kennzahl (Warnung wenn < 1,5:1 oder > 3:1)
-- [ ] **Kalium** im Vergleich anzeigen (relevant bei EMS/PPID)
-- [ ] **Weide-Assistent** — saisonale Fructan-/NSC-Schätzung aus Weidestunden
-- [ ] **Anamnese-Verlauf** — Gewicht & Beurteilungszahl (BCS) über Zeit tracken
-- [ ] **Fütterungsplan** druckbar (Wochenübersicht je Pferd)
-
----
-
-## Phase 4 — Daten & Integration (Q4 2026 / 2027)
-
-### 4.1 Blutbild-Import (Laboklin / IDEXX)
-
-#### Ziel
-Tierärztliche Blutbefunde direkt einlesen und automatisch mit dem ernährungsphysiologischen
-Versorgungszustand des Pferdes verknüpfen. Mangelzustände oder Überversorgungen werden
-erkannt und der **Optimierungsassistent** reagiert mit konkreten Fütterungsanpassungen.
-
-#### Unterstützte Labor-Quellen (Phase 1)
-
-| Labor | Export-Format | Erkennungsmerkmal |
+#### PyInstaller-Stolperstellen
+| Nr. | Problem | Lösung |
 |---|---|---|
-| **Laboklin** (Bad Kissingen) | PDF-Befundbericht | Kopfzeile „LABOKLIN", Tabelle mit Analyt / Ergebnis / Referenz |
-| **IDEXX Laboratories** | PDF + optional CSV | Kopfzeile „IDEXX", ähnliche Tabellenstruktur |
-| Generisch | CSV (Semikolon) | Spalten: Analyt, Wert, Einheit, Referenz_min, Referenz_max |
+| 1 | UNC-Pfad als CWD | In main.py abgefangen (os.chdir auf lokales Profil) |
+| 2 | DB-Pfad zeigt auf _MEIXXXXX | DB-Pfad wie oben auf APPDATA umleiten |
+| 3 | Seed- vs. Benutzerdaten | .db im Bundle = Stammdaten; beim 1. Start nach APPDATA kopieren |
+| 4 | reportlab / openpyxl | Werden automatisch erkannt wenn im venv installiert |
+| 5 | Qt-Plugins | PyInstaller bündelt qwindows.dll automatisch |
+| 6 | Lazy imports in Funktionskörpern (views.*) | Alle Views explizit in hiddenimports im Spec aufführen |
+| 7 | Unbehandelte Qt-Slot-Exception → stiller Crash bei --windowed | Globaler sys.excepthook in main.py + try/except pro Dialog |
 
-#### Relevante Blutparameter für die Fütterungsberatung
+---
 
-| Blutparameter | Einheit | Bezug zur Fütterung |
+## Phase 2 — Beratungsqualität (Q3 2026)
+
+**Ziel:** Vollständiges Beratungswerkzeug.
+
+### 2.1 Verlauf der Rationsänderungen
+- [x] DB-Tabelle rations_verlauf, automatisches Speichern, einfacher Dialog — v0.5
+- [x] Ist/Plan/Archiv-Workflow: Status-Feld in DB, automatisches Archivieren beim Überschreiben — v0.7
+- [x] Timeline-Dialog: alle Schemata (Ist/Plan/Archiv) farbcodiert, Plan → Ist übernehmen, In Rechner laden — v0.7
+- [x] Vorher/Nachher-PDF: Ist vs. Plan mit Änderungsübersicht und Nährstoffvergleich — v0.7
+- [ ] BCS-Verlauf (Gewicht + BCS-Note über Zeit)
+
+### 2.2 Druckbares Fütterungsprotokoll
+- [x] Stallzettel PDF (Futtermittel, Mengen, Mahlzeiten) — v0.5
+- [x] Vorher/Nachher-PDF mit Statusblock, Änderungsübersicht, Nährstoffvergleich Ist/Plan — v0.7
+- [ ] Diagnose-Hinweise direkt auf dem Stallzettel (EMS, Hufrehe)
+- [ ] Wochenübersicht: alle Pferde eines Kunden, 7-Tage-Schema
+
+### 2.3 Optimierungslogik
+- [x] Antagonismus-Matrix + Supplement-Sperre — v0.5
+- [ ] Visuelle Hervorhebung im Optimierungsassistenten (Defizit_blockiert-Kachel)
+
+### 2.4 Kunden- & Tierarztnotizen
+- [ ] Freitext-Felder notizen_berater und notizen_tierarzt in pferde-Tabelle
+- [ ] Anzeige im Kunden-Tab; druckbar im Stallzettel
+
+### 2.5 Auto-Backup & Branding
+- [ ] Auto-Backup der DB vor Schema-Migrationen
+- [ ] Programm-Icon + Splash-Screen
+- [ ] Versionsnummer im Fenstertitel / Über-Dialog
+
+---
+
+## Phase 3 — Daten & Import (Q4 2026)
+
+### 3.1 Blutbild-Import — Manueller Dialog (Vorstufe)
+- [ ] Dialog: Felder Se, Cu, Zn, Vit E, Insulin, ACTH manuell eingeben
+- [ ] Ampelbewertung gegen Referenzwerte
+- [ ] Verknüpfung mit Optimierungsassistent als Constraints
+
+### 3.2 Blutbild-Import — PDF-Parser (Laboklin / IDEXX)
+- [ ] blutbild_import.py mit pdfplumber
+- [ ] Labore: Laboklin, IDEXX, generisches CSV
+- [ ] DB-Tabellen blutbefunde + blutbefund_werte
+- [ ] Verlaufsansicht: Selen-Trend nach Supplementierung
+
+#### Unterstützte Labore
+| Labor | Format | Erkennungsmerkmal |
 |---|---|---|
-| Selen (Se, Vollblut) | µg/l | Direkt → `selen_mg` Bedarf; enge therapeutische Breite |
-| Glutathionperoxidase (GPX) | U/gHb | Indirekter Se-Status; sensitiver als Serum-Se |
-| Kupfer (Cu, Serum) | µmol/l | → `kupfer_mg`; Antagonismus mit Zink/Eisen/Molybdän |
-| Zink (Zn, Serum) | µmol/l | → `zink_mg`; Wechselwirkung Kupfer |
-| Eisen (Fe, Serum) | µmol/l | → `eisen_mg`; Eisenüberschuss hemmt Cu-Resorption |
-| Magnesium (Mg, Serum) | mmol/l | → `magnesium_g`; relevant bei EMS/PPID |
-| Calcium (Ca, Serum) | mmol/l | → `calcium_g`; im Kontext Trächtigkeit/Laktation |
-| Vitamin E (α-Tocopherol) | µmol/l | → `vit_e_mg`; Oxidativer Stress, Muskelgesundheit |
-| Vitamin A (Retinol) | µmol/l | → `vit_a_ie`; bei Weidemangel oder Lagerungsheu |
-| Schilddrüse T3/T4 | nmol/l | Hinweis auf Jodversorgung (indirekt) |
-| ACTH | pg/ml | PPID-Screening → Diagnose „Cushing" vorschlagen |
-| Insulin (basales Insulin) | µU/ml | EMS-Marker → Diagnoseflag setzen |
+| Laboklin (Bad Kissingen) | PDF | Kopfzeile LABOKLIN |
+| IDEXX Laboratories | PDF + CSV | Kopfzeile IDEXX |
+| Generisch | CSV (Semikolon) | Spalten: Analyt, Wert, Einheit, Ref_min, Ref_max |
 
-#### Referenzbereiche
-
-Laboklin/IDEXX liefern eigene Referenzen im Bericht mit.
-Die App nutzt diese **laboreigenen Referenzen** als primäre Quelle.
-Fallback: integrierte GfE/eigene Normwerte in `blutbild_referenz.json`.
-
-```json
-{
-  "selen_vollblut_ug_l":    { "min": 120, "max": 250, "einheit": "µg/l" },
-  "kupfer_serum_umol_l":    { "min": 12,  "max": 22,  "einheit": "µmol/l" },
-  "zink_serum_umol_l":      { "min": 10,  "max": 18,  "einheit": "µmol/l" },
-  "vit_e_umol_l":           { "min": 4.0, "max": 20.0, "einheit": "µmol/l" },
-  "magnesium_serum_mmol_l": { "min": 0.7, "max": 1.1,  "einheit": "mmol/l" }
-}
-```
-
-#### Bewertungslogik: Blut → Versorgungszustand
-
-```
-Wert < Referenz_min × 0.85  → "Mangel"       (rot)
-Wert < Referenz_min         → "Grenzwertig"   (orange)
-Referenz_min ≤ Wert ≤ max   → "Optimal"       (grün)
-Wert > Referenz_max × 1.15  → "Überversorgung" (lila)
-```
-
-Sonderregel **Selen**: Toleranzbereich besonders eng —
-`> 300 µg/l` Vollblut → Toxizitätswarnung, Supplement-Empfehlung blockiert.
-
-#### Verknüpfung mit dem Optimierungsassistenten
-
-Blutbefunde werden als **pferdespezifische Constraints** gespeichert und beim nächsten
-Aufruf des Optimierungsassistenten automatisch eingeblendet:
-
-```
-blutbefund_status = {
-  "selen":   "Mangel",       → Supplement-Vorschlag: Selenomethionin
-  "kupfer":  "Optimal",      → kein Eingriff
-  "vit_e":   "Grenzwertig",  → Hinweis: Vitamin-E-Supplement erwägen
-  "insulin": 45,             → Flag EMS automatisch setzen (wenn > 40 µU/ml)
-  "acth":    112,            → Flag Cushing vorschlagen (wenn > 80 pg/ml saisonal adj.)
-}
-```
-
-Der Optimierungsassistent priorisiert Supplemente, die einen dokumentierten
-Mangel beheben — und sperrt Supplemente, die eine Überversorgung verschlechtern würden.
-
-#### Architektur
-
-```
-blutbild_import.py                  ← neues Modul
-  erkenne_labor(pfad) → "laboklin" | "idexx" | "generisch"
-  parse_laboklin_pdf(pfad) → list[BlutWert]
-  parse_idexx_pdf(pfad) → list[BlutWert]
-  parse_csv(pfad) → list[BlutWert]
-  bewerte(werte, referenzen) → list[BlutBewertung]
-  als_pferd_constraints(bewertungen) → dict   ← für Optimierungsassistent
-
-@dataclass
-class BlutWert:
-    analyt: str          # z.B. "Selen"
-    wert: float
-    einheit: str
-    ref_min: float | None
-    ref_max: float | None
-    datum: str
-
-@dataclass
-class BlutBewertung:
-    blut_wert: BlutWert
-    status: str          # "Mangel" | "Grenzwertig" | "Optimal" | "Überversorgung"
-    db_feld: str | None  # Zugeordnetes Nährstofffeld, z.B. "selen_mg"
-    empfehlung: str      # Freitext-Hinweis
-
-views/blutbild_view.py              ← neuer Tab / Dialog
-  Schritt 1: PDF oder CSV auswählen
-  Schritt 2: Erkannte Werte + Ampelfarben anzeigen
-  Schritt 3: Datum + Tierarzt/Labor speichern
-  Schritt 4: "Optimierungsassistent öffnen" → Constraints übernehmen
-```
-
-#### Datenbank-Erweiterung
-
-```sql
-CREATE TABLE IF NOT EXISTS blutbefunde (
-    id           INTEGER PRIMARY KEY AUTOINCREMENT,
-    pferd_id     INTEGER NOT NULL REFERENCES pferde(id) ON DELETE CASCADE,
-    datum        TEXT NOT NULL,
-    labor        TEXT,          -- Laboklin | IDEXX | Sonstige
-    tierarzt     TEXT,
-    erstellt_am  TEXT DEFAULT (datetime('now'))
-);
-
-CREATE TABLE IF NOT EXISTS blutbefund_werte (
-    id              INTEGER PRIMARY KEY AUTOINCREMENT,
-    befund_id       INTEGER NOT NULL REFERENCES blutbefunde(id) ON DELETE CASCADE,
-    analyt          TEXT NOT NULL,
-    wert            REAL NOT NULL,
-    einheit         TEXT,
-    ref_min         REAL,
-    ref_max         REAL,
-    status          TEXT,       -- Mangel | Grenzwertig | Optimal | Überversorgung
-    db_feld         TEXT        -- Mapping zu Nährstoff-Feld
-);
-```
-
-#### Verlaufsansicht
-
-Mehrere Befunde desselben Pferdes → Trendanzeige:
-- Selen-Verlauf über 12 Monate nach Supplementierung
-- Visueller Nachweis der Fütterungswirksamkeit
-
-#### Abhängigkeiten
-
-| Paket | Verwendung |
-|---|---|
-| `pdfplumber` oder `pymupdf` | PDF-Tabellen strukturiert auslesen (besser als OCR) |
-| `csv` | stdlib |
-| `reportlab` | bereits vorhanden — für Befund-Export-PDF |
-
-> **Hinweis zu `pdfplumber` vs. OCR:** Laboklin/IDEXX-PDFs sind
-> maschinenlesbare PDFs (kein Scan) → `pdfplumber` extrahiert Tabellen
-> direkt ohne OCR-Fehler. OCR (`ocr_import.py`) nur als Fallback bei
-> eingescannten Altbefunden.
-
----
-
-### 4.2 Futtermittelanalyse-Import (LUFA / AGES / Eurofins)
-
-Analyseergebnisse akkreditierter Futtermittellabore direkt als neues Futtermittel importieren.
-
-#### Unterstützte Formate: CSV, XLSX, PDF (OCR-Fallback)
-
-#### Importierbare Felder (Mapping → `futtermittel`-Tabelle)
-
-| Labor-Bezeichnung | DB-Feld | Einheit |
+#### Relevante Blutparameter
+| Parameter | Einheit | Fütterungsbezug |
 |---|---|---|
-| Trockensubstanz / TS / DM | `wassergehalt_pct` (= 100 − TS) | % |
-| Metabolisierbare Energie / ME | `energie_mj_me` | MJ/kg TS |
-| Rohprotein / XP | `rohprotein_pct` | % TS |
-| Rohfaser / XF | `rohfaser_pct` | % TS |
-| Stärke / Starch | `staerke_pct` | % TS |
-| Zucker / ESC+WSC | `zucker_pct` | % TS |
-| Calcium / Ca | `calcium_g` | g/kg TS |
-| Phosphor / P | `phosphor_g` | g/kg TS |
-| Kupfer / Cu | `kupfer_mg` | mg/kg TS |
-| Selen / Se | `selen_mg` | mg/kg TS |
-| … (alle Felder analog zu 4.1) | | |
+| Selen (Se, Vollblut) | ug/l | selen_mg; enge therapeutische Breite |
+| Glutathionperoxidase (GPX) | U/gHb | Indirekter Se-Status |
+| Kupfer (Cu, Serum) | umol/l | kupfer_mg; Antagonismus Zn/Fe |
+| Zink (Zn, Serum) | umol/l | zink_mg |
+| Magnesium (Mg, Serum) | mmol/l | magnesium_g; EMS/PPID |
+| Vitamin E (alpha-Tocopherol) | umol/l | vit_e_mg |
+| ACTH | pg/ml | PPID-Screening → Cushing-Flag |
+| Insulin (basal) | uU/ml | EMS-Marker → EMS-Flag |
 
-Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
+### 3.3 Futtermittelanalyse-Import (LUFA / AGES / Eurofins)
+- [ ] labor_import.py — CSV, XLSX, PDF (OCR-Fallback)
+- [ ] Alias-Mapping per labor_aliase.json
+- [ ] 3-Schritt-Wizard in views/labor_import_view.py
 
-#### Architektur: `labor_import.py` + `views/labor_import_view.py` (3-Schritt-Wizard)
-
----
-
-### 4.3 Futtermittel-Datenbank-Update (Online-Feed)
-
-- [ ] JSON-Endpunkt (GitHub Releases oder eigener Server) mit geprüften Stammdaten
-- [ ] Beim Start prüfen ob neuere Futtermittel-Stammdaten verfügbar → optionaler Download
-- [ ] Nur additive Updates — bestehende Benutzerdaten werden nie überschrieben
+### 3.4 Futtermittel-Datenbank-Update (Online-Feed)
+- [ ] JSON-Endpunkt (GitHub Releases) mit geprüften Stammdaten
+- [ ] Versionsprüfung beim Start → optionaler Download
+- [ ] Nur additiv — Benutzerdaten werden nie überschrieben
 
 ---
 
-### 4.4 Mehrsprachigkeit
+## Phase 4 — Infrastruktur & Vertrieb (2027)
 
-- [ ] Qt Linguist / `.ts`-Dateien für DE / EN
-- [ ] Sprachauswahl in den Einstellungen
+### 4.1 Zentrale Datenhaltung — PostgreSQL auf NAS via Tailscale
 
----
+> Erst wenn Phase 1+2 stabil. PostgreSQL ist eine eigene Komplexitätsklasse.
+> Vollständige Doku: SYNC_NAS_TAILSCALE.md
 
-### 4.5 Cloud-Sync / Backup
+- [ ] PostgreSQL 16 als Docker-Container auf NAS
+- [ ] database.py Dual-Mode: config.ini → mode = sqlite oder mode = postgres
+- [ ] SQL-Syntax portieren (? → %s, AUTOINCREMENT → SERIAL, datetime('now') → NOW())
+- [ ] migrate_sqlite_to_postgres.py (einmalige Übernahme)
+- [ ] config.ini neben EXE, Fehler-Dialog bei Verbindungsausfall
+- [ ] pg_dump-Backup täglich
 
-- [ ] Konfigurierbarer Backup-Pfad (OneDrive, NAS, USB)
-- [ ] Automatisches tägliches Backup beim Programmstart
+#### config.ini (Vorlage)
+```ini
+[database]
+mode = postgres
 
----
+[postgres]
+host            = 100.121.103.107
+port            = 5432
+dbname          = rationsrechner
+user            = rationsrechner_user
+password        = BITTE_AENDERN
+connect_timeout = 5
+```
 
-## Phase 5 — Vertrieb & Wartung (2027+)
+### 4.2 Mehrsprachigkeit
+- [ ] Qt Linguist / .ts-Dateien DE / EN
 
-- [ ] **Automatische Updates** — Versionsprüfung gegen GitHub Releases API, Download-Hinweis
-- [ ] **Lizenzmodell** prüfen — Open Source (GPL) oder proprietär
-- [ ] **Installer signieren** (Code Signing Certificate) für Windows SmartScreen
-- [ ] **64-Bit ARM** (Windows on ARM) — PyInstaller unterstützt `arm64` ab v6
+### 4.3 Automatische Updates & Installer
+- [ ] Code Signing Certificate (Windows SmartScreen) — VOR Update-Mechanismus
+- [ ] Versionsprüfung gegen GitHub Releases API
+- [ ] Inno Setup Installer
 
 ---
 
@@ -362,8 +269,10 @@ Alias-Mapping erweiterbar per `labor_aliase.json` (kein Code-Eingriff nötig).
 |---|---|
 | GUI | PyQt6 (Qt 6.x) |
 | Berechnung | Python 3.13, reine stdlib + eigene Module |
-| Datenbank | SQLite 3 (via `sqlite3` stdlib) |
-| Export | `openpyxl` (XLSX), `reportlab` (PDF) |
+| Datenbank (Dev) | SQLite 3 |
+| Datenbank (Prod, Phase 4) | PostgreSQL 16 via Tailscale |
+| Export | openpyxl (XLSX), reportlab (PDF) |
+| Tests | pytest |
 | Packaging | PyInstaller 6.x |
 | Versionskontrolle | Git / GitHub |
-| CI (geplant) | GitHub Actions (Build + Test) |
+| CI | GitHub Actions (geplant) |
