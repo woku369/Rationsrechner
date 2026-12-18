@@ -84,7 +84,7 @@ Die App wächst mit der Datenlage mit.
 | Bedarfsberechnung vollständig auf GfE 2014 (Energie nach Rassengruppe, pcv XP, Mineralstoffe, Spurenelemente, Vitamine; NRC nur Fallback) | ✅ fertig (v0.8.0) |
 | Neue Felder: pcv XP je Futtermittel (sonst geschätzt), BCS je Pferd (Energie-Korrektur) | ✅ fertig (v0.8.0) |
 | pytest-Tests auf 96 erweitert | ✅ fertig (v0.8.0) |
-| build.bat baut aus lokalem Git-Repo, Backup der alten EXE beim Deploy | ✅ fertig (v0.8.0) |
+| Nur noch lokaler Betrieb: build.bat baut aus dem Repo, Netzlaufwerk-Startskripte entfernt | ✅ fertig (v0.8.0) |
 
 ---
 
@@ -139,13 +139,14 @@ else:
 
 #### Build-Workflow
 
-Quelle ist das lokale Git-Repo. Das Netzlaufwerk ist nur noch Ablageort der EXE,
-die Quelldateien dort sind veraltet (Stand März 2026).
+Gearbeitet wird seit 12/2026 nur lokal (C:\Users\wolfg\Desktop\Rationsrechner + GitHub).
+Das Netzlaufwerk wird nicht mehr verwendet; der Ordner dort ist ein veralteter Stand
+vom März 2026. Mehrplatzbetrieb über das NAS folgt in Phase 4.1.
 ```bat
 cd C:\Users\wolfg\Desktop\Rationsrechner
 git pull
-build.bat            REM baut nach C:\Build\dist, sichert alte EXE als
-                     REM Rationsrechner_backup_JJJJMMTT_HHMM.exe, kopiert neue EXE
+build.bat            REM baut nach C:\Build\dist, sichert vorherige EXE als
+                     REM Rationsrechner_vorher.exe, kopiert neue EXE in den Repo-Ordner
 build.bat --no-copy  REM nur bauen
 ```
 
@@ -209,6 +210,7 @@ build.bat --no-copy  REM nur bauen
 
 ### 2.5 Auto-Backup & Branding
 - [ ] Auto-Backup der DB vor Schema-Migrationen
+- [ ] Regelmäßiges Backup von Arbeits-DB (%APPDATA%\Rationsrechner) und Stamm-DB (Repo, nicht in Git) — seit Verzicht aufs Netzlaufwerk nur auf einem PC
 - [ ] Programm-Icon + Splash-Screen (assets/icon.ico fehlt noch, Spec ist vorbereitet)
 - [x] Versionsnummer im Fenstertitel + Sidebar — v0.7.1
 - [ ] Über-Dialog
@@ -266,6 +268,8 @@ build.bat --no-copy  REM nur bauen
 > Erst wenn Phase 1+2 stabil. PostgreSQL ist eine eigene Komplexitätsklasse.
 > Vollständige Doku: SYNC_NAS_TAILSCALE.md
 
+- [ ] Verteilung der EXE an mehrere PCs neu festlegen (seit 12/2026 kein Netzlaufwerk-Deploy mehr)
+- [ ] Seed-DB im Build nur mit Stammdaten (derzeit enthält sie die lokalen Kunden/Pferde)
 - [ ] PostgreSQL 16 als Docker-Container auf NAS
 - [ ] database.py Dual-Mode: config.ini → mode = sqlite oder mode = postgres
 - [ ] SQL-Syntax portieren (? → %s, AUTOINCREMENT → SERIAL, datetime('now') → NOW())
