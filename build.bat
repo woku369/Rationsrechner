@@ -4,13 +4,17 @@ REM  Rationsrechner für Pferde
 REM  Build-Skript  –  erstellt portable Rationsrechner.exe
 REM
 REM  Was dieses Skript macht:
-REM   1. Quelldateien vom Netzlaufwerk nach C:\Build\Rationsrechner kopieren
-REM   2. PyInstaller-Build ausfuehren (--onefile, --windowed)
-REM   3. Fertige EXE zurueck ins Netzlaufwerk kopieren
+REM   1. PyInstaller-Build direkt aus dem lokalen Repo (Ordner dieses Skripts)
+REM   2. Alte EXE auf dem Netzlaufwerk als Backup umbenennen,
+REM      neue EXE ins Netzlaufwerk kopieren
+REM
+REM  Hinweis: Das Netzlaufwerk ist nur noch Ziel fuer die EXE.
+REM  Die Quellen dort sind NICHT aktuell – Quelle ist das Git-Repo.
+REM  Vor dem Build:  git pull
 REM
 REM  Voraussetzungen:
 REM   - Python 3.13+ inkl. PyInstaller, PyQt6, openpyxl, reportlab im PATH
-REM   - Netzlaufwerk \\100.121.103.107 erreichbar
+REM   - Netzlaufwerk \\100.121.103.107 erreichbar (nur fuer Schritt 2)
 REM
 REM  Aufruf:  build.bat
 REM           build.bat --no-copy   (nur bauen, nicht kopieren)
@@ -18,8 +22,9 @@ REM ============================================================
 
 SETLOCAL ENABLEDELAYEDEXPANSION
 
-SET SRC=\\100.121.103.107\Gurktaler Daten\Rationsrechner
-SET BUILD_LOCAL=C:\Build\Rationsrechner
+SET SRC=%~dp0
+IF "%SRC:~-1%"=="\" SET SRC=%SRC:~0,-1%
+SET DEPLOY=\\100.121.103.107\Gurktaler Daten\Rationsrechner
 SET WORK_DIR=C:\Build\work
 SET DIST_DIR=C:\Build\dist
 SET LOG=C:\Build\build.log
@@ -32,44 +37,18 @@ IF /I "%~1"=="--no-copy" SET DO_COPY=0
 echo.
 echo ============================================================
 echo  Rationsrechner für Pferde  –  Build  %DATE% %TIME%
+echo  Quelle: %SRC%
 echo ============================================================
 echo.
 
-REM ── Schritt 1: Quellen in lokales Build-Verzeichnis kopieren ────────────────
-echo [1/3] Kopiere Quellen nach %BUILD_LOCAL% ...
-IF EXIST "%BUILD_LOCAL%" (
-    rmdir /s /q "%BUILD_LOCAL%"
-)
-mkdir "%BUILD_LOCAL%"
+IF NOT EXIST "C:\Build" mkdir "C:\Build"
 
-REM Hauptdateien
-for %%F in (
-    main.py database.py bedarfsberechnung.py optimierung.py
-    export_module.py ocr_import.py rationsrechner.py
-    rationsrechner.spec rationsrechner.db requirements.txt
-) do (
-    IF EXIST "%SRC%\%%F" (
-        copy /y "%SRC%\%%F" "%BUILD_LOCAL%\%%F" >nul
-    )
-)
-
-REM views-Package
-xcopy /e /i /q "%SRC%\views" "%BUILD_LOCAL%\views" >nul
-
-REM assets (Icon etc.) – nur wenn vorhanden
-IF EXIST "%SRC%\assets" (
-    xcopy /e /i /q "%SRC%\assets" "%BUILD_LOCAL%\assets" >nul
-)
-
-echo     Quellen bereit.
-echo.
-
-REM ── Schritt 2: PyInstaller-Build ────────────────────────────────────────────
-echo [2/3] Starte PyInstaller-Build ...
+REM ── Schritt 1: PyInstaller-Build ────────────────────────────────────────────
+echo [1/2] Starte PyInstaller-Build ...
 echo       Log: %LOG%
 echo.
 
-cd /d "%BUILD_LOCAL%"
+cd /d "%SRC%"
 python -m PyInstaller rationsrechner.spec ^
     --distpath "%DIST_DIR%" ^
     --workpath "%WORK_DIR%" ^
@@ -95,20 +74,31 @@ IF EXIST "%DIST_DIR%\%EXE_NAME%" (
 )
 echo.
 
-REM ── Schritt 3: EXE ins Netzlaufwerk kopieren ────────────────────────────────
+REM ── Schritt 2: EXE ins Netzlaufwerk kopieren ────────────────────────────────
 IF %DO_COPY% EQU 0 (
-    echo [3/3] Kopieren uebersprungen (--no-copy).
+    echo [2/2] Kopieren uebersprungen ^(--no-copy^).
     goto :done
 )
 
-echo [3/3] Kopiere EXE nach %SRC% ...
+echo [2/2] Kopiere EXE nach %DEPLOY% ...
 IF NOT EXIST "%DIST_DIR%\%EXE_NAME%" (
     echo  FEHLER: %DIST_DIR%\%EXE_NAME% nicht gefunden.
     pause
     exit /b 1
 )
 
-copy /y "%DIST_DIR%\%EXE_NAME%" "%SRC%\%EXE_NAME%" >nul
+REM Alte EXE als Rationsrechner_backup_JJJJMMTT_HHMM.exe sichern
+IF EXIST "%DEPLOY%\%EXE_NAME%" (
+    powershell -NoProfile -Command "$f = Get-Item '%DEPLOY%\%EXE_NAME%'; Rename-Item $f.FullName ('Rationsrechner_backup_' + $f.LastWriteTime.ToString('yyyyMMdd_HHmm') + '.exe')"
+    IF !ERRORLEVEL! NEQ 0 (
+        echo  FEHLER: Alte EXE konnte nicht umbenannt werden ^(laeuft sie noch?^).
+        pause
+        exit /b 1
+    )
+    echo     Alte EXE als Backup gesichert.
+)
+
+copy /y "%DIST_DIR%\%EXE_NAME%" "%DEPLOY%\%EXE_NAME%" >nul
 IF %ERRORLEVEL% NEQ 0 (
     echo  FEHLER beim Kopieren auf das Netzlaufwerk!
     echo  Pruefen: Ist \\100.121.103.107 erreichbar und beschreibbar?
@@ -117,7 +107,7 @@ IF %ERRORLEVEL% NEQ 0 (
 )
 
 echo     %EXE_NAME% erfolgreich auf Netzlaufwerk kopiert.
-echo     Ziel: %SRC%\%EXE_NAME%
+echo     Ziel: %DEPLOY%\%EXE_NAME%
 
 :done
 echo.
