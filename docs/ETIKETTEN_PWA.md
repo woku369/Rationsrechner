@@ -1,6 +1,6 @@
 # Etiketten-Erfassung per Handy (PWA für Android) — Lösungsskizze
 
-Stand 19.12.2026 · Status: Skizze, nicht umgesetzt · Roadmap: Phase 3.5
+Stand 19.12.2026 · Status: Skizze, Grundsatzentscheidungen getroffen, nicht umgesetzt · Roadmap: Phase 3.5
 
 ## Ziel
 
@@ -57,9 +57,13 @@ registriert Chrome den Service Worker über `http://<IP>:Port` nicht. Ohne HTTPS
 - lässt sich die App aber nicht ohne Netz *öffnen*. Die Seite muss einmal geladen sein.
 - „Zum Startbildschirm hinzufügen“ legt dann nur eine Verknüpfung an, keine echte App.
 
-Lösungsweg, *auf der DS124 zu prüfen*: Tailscale-HTTPS (`tailscale serve` bzw. `tailscale cert`)
-stellt ein gültiges Zertifikat für `<nas-name>.<tailnet>.ts.net` aus. Dann ist die PWA voll
-offlinefähig und installierbar. Das Handy braucht dafür die Tailscale-App.
+Das gilt genauso für die Beet-PWA vom GartenMeister. Sie läuft derzeit auch über `http://` und
+funktioniert im Alltag. Für Stufe 1 reicht dieser Stand also.
+
+Lösungsweg für später: Tailscale-HTTPS (`tailscale serve` bzw. `tailscale cert`) stellt ein
+gültiges Zertifikat für `<nas-name>.<tailnet>.ts.net` aus. Dann ist die PWA voll offlinefähig und
+installierbar. Das Handy braucht dafür die Tailscale-App. Am besten richtet man das einmal für
+beide Apps ein, GartenMeister und Rationsrechner.
 
 ## 2. Etiketten-Eingang auf dem NAS
 
@@ -116,18 +120,29 @@ Neue Ansicht in der Sidebar, `views/etiketten_view.py`:
 nicht. EasyOCR und OpenCV sind nur in der `.venv` installiert, nicht im Python, mit dem gebaut wird.
 PyInstaller meldet „missing module easyocr / cv2“. Im Code wird der Fehler abgefangen.
 
-| Option | Qualität bei Etiketten-Tabellen | Aufwand / Nachteil |
-|---|---|---|
-| A) Keine Erkennung, Werte vom Foto abtippen | – | Sofort machbar, zuverlässig, bei 15–25 Werten je Etikett aber mühsam |
-| B) EasyOCR in die EXE packen | mittel; Tabellen, Einheiten und Kommas erfordern viel Nacharbeit | EXE wächst um ein Vielfaches (PyTorch), Build langsamer |
-| C) Tesseract.js direkt in der PWA | eher schwach bei kleiner Schrift und Glanzfolie | Läuft offline am Handy, deutsches Sprachpaket ca. 10 MB |
-| D) KI-Bilderkennung (z. B. Claude API mit Bildeingabe) am PC | hoch: liest Tabellen, ordnet Werte Feldern und Einheiten zu, erkennt FM-Bezug | Braucht Internet und API-Schlüssel, Kosten je Etikett gering; Ergebnis muss trotzdem geprüft werden |
+**Entscheidung 19.12.2026:** kostenfrei und lokal, also keine Cloud- oder KI-Dienste. Die Erkennung
+läuft am PC, weder am Handy noch auf dem NAS (die DS124 ist dafür zu schwach).
 
-**Empfehlung:** In Stufe 1 mit A beginnen, also Fotos neben dem Formular und abtippen. Das ist sofort
-nutzbar. Für Stufe 3 D prüfen. Die Werte landen dabei immer nur als **Vorschlag** im Formular:
-geänderte Felder sind markiert, gespeichert wird erst nach Prüfung. Das entspricht der
-Designphilosophie „Transparenz statt Pseudopräzision“. Den EasyOCR-Knopf bis dahin entweder
-reparieren (B) oder in der EXE ausblenden.
+| Kandidat | Stärken | Schwächen |
+|---|---|---|
+| **EasyOCR** (ist schon eingebaut) | Deutsch, robust bei schräg fotografierten Etiketten, Code und Parser vorhanden | Braucht PyTorch: EXE wird mehrere hundert MB groß. Eine Onefile-EXE entpackt das bei *jedem* Start, die App startet also deutlich langsamer |
+| **Tesseract** (+ pytesseract) | Klein (ca. 50–80 MB inkl. deutschem Sprachpaket), schnell, sehr gut bei sauberem Druck | Empfindlich bei Falten, Glanzfolie, gewölbten Säcken. Braucht gute Vorverarbeitung (die gibt es schon: CLAHE, Schärfen) |
+| **RapidOCR** (PaddleOCR-Modelle über ONNX Runtime) | Gute Erkennung ohne PyTorch, deutlich kleiner als EasyOCR | Deutsch und Umlaute müssen mit dem Latein-Modell geprüft werden, weniger verbreitet |
+
+**Vorgehen:**
+- Stufe 1 und 2 laufen ohne automatische Erkennung, die Werte werden vom Foto abgetippt. Dabei
+  entstehen ganz nebenbei echte Testfotos.
+- Stufe 3 beginnt mit einem **Vergleichstest**. 10–15 echte Etiketten (Heu-Analyse, Müsli,
+  Mineralfutter, Öl) laufen durch alle drei Kandidaten. Gemessen wird, wie viele Nährwerte der
+  vorhandene Parser `extrahiere_naehrwerte()` richtig zuordnet. Der Parser bleibt gleich, nur die
+  Funktion `ocr_text_aus_bild()` wird austauschbar.
+- Die Texterkennung wird als **eigenes Zusatzprogramm** gebaut (`RationsrechnerOCR.exe`, wird nur
+  bei Bedarf gestartet). So bleibt die Haupt-EXE klein und startet schnell, egal welcher Kandidat
+  gewinnt.
+- Erkannte Werte sind immer nur ein **Vorschlag**: Erkannte Felder werden markiert, gespeichert wird
+  erst nach Prüfung. Das entspricht der Designphilosophie „Transparenz statt Pseudopräzision“.
+- Bis dahin den bestehenden OCR-Knopf in der EXE ausblenden oder mit einem Hinweis versehen
+  (derzeit passiert beim Klick nichts Sinnvolles).
 
 ## 5. Ausbaustufen
 
@@ -135,13 +150,16 @@ reparieren (B) oder in der EXE ausblenden.
 |---|---|---|
 | 1 | NAS-Eingang (Port 3004) + PWA: fotografieren, Warteschlange, senden. Am PC: Eingang abholen, Fotos neben dem Formular, übernehmen | Etiketten kommen ohne Kabel und Mail vom Handy in den Rechner |
 | 2 | Fotos dauerhaft am Futtermittel (Tabelle `futtermittel_bilder`), Reiter „Etikett“, EAN-Abgleich mit Bestand | Beleg für jeden Wert, Rezepturänderungen erkennbar |
-| 3 | Automatische Vorbefüllung (Option D oder B) | Weniger Abtippen |
+| 3 | Vergleichstest EasyOCR / Tesseract / RapidOCR mit echten Etiketten, Sieger als `RationsrechnerOCR.exe`, Vorbefüllung des Formulars | Weniger Abtippen, Haupt-EXE bleibt schlank |
 | 4 | HTTPS über Tailscale → volle Offline-PWA; Strichcode-Scanner in der PWA | Funktioniert auch ohne Netz in der Futterkammer |
 | später | Mit Phase 4.1 (PostgreSQL auf dem NAS) kann der PC-Schritt entfallen, wenn mehrere PCs auf eine DB zugreifen | – |
 
-## Offene Entscheidungen
+## Entscheidungen (19.12.2026)
 
-1. Texterkennung: Option D (Internet, API-Schlüssel) in Ordnung, oder nur Offline-Lösungen?
-2. Eigener Server auf Port 3004, oder den GartenMeister-Server um `/etiketten` erweitern? Empfohlen ist
-   ein eigener Server, weil er sich dann getrennt neu starten und aktualisieren lässt.
-3. Die Etikettenfotos am PC fallen ins selbe Backup wie die Arbeits-DB (siehe Roadmap 2.5).
+1. **Texterkennung:** kostenfrei und lokal (EasyOCR oder eine andere freie Lösung), Auswahl per
+   Vergleichstest in Stufe 3.
+2. **Server:** eigener `server-rationsrechner.js` auf Port 3004, getrennt vom GartenMeister.
+3. **HTTPS:** zunächst wie beim GartenMeister über `http://`. Tailscale-HTTPS kommt in Stufe 4,
+   möglichst gemeinsam für beide Apps.
+
+Noch offen: Die Etikettenfotos am PC sollen ins selbe Backup wie die Arbeits-DB (siehe Roadmap 2.5).
