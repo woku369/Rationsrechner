@@ -60,15 +60,38 @@ registriert Chrome den Service Worker über `http://<IP>:Port` nicht. Ohne HTTPS
 Das gilt genauso für die Beet-PWA vom GartenMeister. Sie läuft derzeit auch über `http://` und
 funktioniert im Alltag. Für Stufe 1 reicht dieser Stand also.
 
-Lösungsweg für später: Tailscale-HTTPS (`tailscale serve` bzw. `tailscale cert`) stellt ein
-gültiges Zertifikat für `<nas-name>.<tailnet>.ts.net` aus. Dann ist die PWA voll offlinefähig und
-installierbar. Das Handy braucht dafür die Tailscale-App. Am besten richtet man das einmal für
-beide Apps ein, GartenMeister und Rationsrechner.
+Die Vorlage `pwa-nas-tailscale` sagt dazu „HTTPS nicht nötig bei Tailscale“. Das widerspricht
+`TABLET_PWA.md` vom GartenMeister. Chrome behandelt nur `https://` und `localhost` als sicher,
+eine Tailscale-IP über `http://` nicht. Ob der Service Worker auf dem Poco X7 Pro trotzdem läuft,
+zeigt ein kurzer Test unter `chrome://serviceworker-internals`.
+
+Lösungswege für später, alle Meister-Apps (NasMeister, GartenMeister, Rationsrechner) profitieren:
+- **Tailscale-HTTPS** (`tailscale serve` bzw. `tailscale cert`): ein gültiges Zertifikat für
+  `<nas-name>.<tailnet>.ts.net`. Die saubere Lösung.
+- **Schnelle Abhilfe nur fürs eigene Handy:** In Chrome unter
+  `chrome://flags/#unsafely-treat-insecure-origin-as-secure` die NAS-Adressen mit Port eintragen.
+  Dann behandelt Chrome sie als sicher.
 
 ## 2. Etiketten-Eingang auf dem NAS
 
-Ein eigener kleiner Server `server-rationsrechner.js` auf Port 3004. Er nutzt Node ohne
-Fremdpakete, nach demselben Muster wie `server-gartenmeister.js`.
+Ein eigener kleiner Server `server-rationsrechner.js`. Er folgt den bestehenden Vorlagen:
+- **Vorlage `pwa-nas-tailscale`** (`Desktop\copilot skills\pwa-nas-tailscale\SKILL.md`):
+  Node-HTTP-Server mit `sharp` als einziger Abhängigkeit (für Vorschaubilder), `safePath()` gegen
+  Path-Traversal, `safeWriteJson()` mit Datenverlust-Schutz und inkrementellem Backup,
+  Base64-Upload, NAS-URL der PWA im `localStorage`.
+- **NasMeister** (`Desktop\NasMeister`): Der Server läuft als PM2-Prozess und wird im NasMeister
+  überwacht und neu gestartet. Er braucht dafür `/api/health` mit HTTP 200. Der Zugangsschlüssel
+  wird wie bei NasMeister und Zeiterfassung über die Umgebungsvariable `API_KEY` gesetzt und im
+  Header `x-api-key` geprüft. Die PWA fragt beim ersten 401 danach und speichert ihn.
+
+| Einstellung | Wert |
+|---|---|
+| Port | **3004** (laut Vorlage für die nächste App vorgesehen; in NasMeister frei — belegt sind 3000, 3002, 3003, 3005, 3006, 4000) |
+| BASE_PATH | `/volume1/Gurktaler/rationsrechner` (Freigabe `\\DS124-RockingK\Gurktaler\rationsrechner`) |
+| Code auf dem NAS | `/volume1/Gurktaler/rationsrechner/nas/` — im Repo als Ordner `nas/`, wie beim GartenMeister |
+| PM2-Name | `rationsrechner` (Umgebung: `APP_PORT=3004 APP_BASE=… API_KEY=…`) |
+| localStorage-Key der PWA | `rr_nas_url` |
+| Aufruf | WLAN: `http://192.168.0.25:3004/etiketten/` · Tailscale: `http://100.121.103.107:3004/etiketten/` |
 
 | Methode | Pfad | Zweck |
 |---|---|---|
@@ -81,20 +104,32 @@ Fremdpakete, nach demselben Muster wie `server-gartenmeister.js`.
 
 **Ablage auf dem NAS**
 ```
-/volume1/rationsrechner/eingang/
-    etiketten.json                 Katalog aller Aufnahmen mit Status
-    2026-12-19_a1b2c3/
+/volume1/Gurktaler/rationsrechner/
+    nas/                           server-rationsrechner.js, package.json, public/etiketten/ (PWA)
+    database/etiketten.json        Katalog aller Aufnahmen mit Status (über safeWriteJson)
+    eingang/2026-12-19_a1b2c3/
         meta.json                  Angaben aus der PWA
         1_vorderseite.jpg
         2_analyse.jpg
         3_zusatzstoffe.jpg
+    images/thumbnails/             Vorschaubilder (sharp, 300 px) für Liste in PWA und am PC
+    backups/                       inkrementelle Backups von etiketten.json
+    logs/
 ```
 Aufnahmen mit Status „übernommen“ oder „verworfen“ werden nach 30 Tagen gelöscht. Dann sind
 die Fotos längst am PC.
 
 **Absicherung:** Zugriff nur aus dem Heimnetz und über Tailscale, keine Portfreigabe ins Internet.
-Dazu ein einfacher Zugangsschlüssel im Header, den die PWA einmalig speichert. Auf dem NAS liegen
-nur Etikettenfotos, keine Kunden- oder Pferdedaten.
+Dazu der Zugangsschlüssel (`x-api-key`, siehe oben). Auf dem NAS liegen nur Etikettenfotos, keine
+Kunden- oder Pferdedaten.
+
+**Inbetriebnahme** (Fallstricke aus der Vorlage beachten)
+1. Dateien über die DSM File Station hochladen, nicht per PowerShell-SSH-Pipe. Die Pipe beschädigt
+   Umlaute und Binärdateien wie die Icons.
+2. Per SSH: `cd /volume1/Gurktaler/rationsrechner/nas && npm install` (für sharp).
+3. In PM2 registrieren und `pm2 save`. Dazu einen Eintrag in `pm2-setup.sh` und in `config.json`
+   vom NasMeister ergänzen (Name `rationsrechner`, Port 3004, Farbe).
+4. Prüfen: `http://192.168.0.25:3004/api/health`, danach die Ampel im NasMeister.
 
 ## 3. Rationsrechner am PC: „Etiketten-Eingang“
 

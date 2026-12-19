@@ -263,7 +263,7 @@ build.bat            REM sichert vorherige EXE als dist\Rationsrechner_vorher.ex
 > Lösungsskizze: docs/ETIKETTEN_PWA.md — Muster wie die Beet-PWA vom GartenMeister.
 > Handy → NAS-Eingang (nur Fotos, Port 3004) → Rationsrechner am PC (bleibt Master, DB bleibt lokal).
 
-- [ ] **Stufe 1:** server-rationsrechner.js auf der DS124 (Port 3004, Node ohne Fremdpakete); PWA: Fotos je Rolle (Vorderseite, Analyse, Zusatzstoffe, Fütterungsempfehlung), Warteschlange in IndexedDB, Senden; PC: Ansicht „Etiketten-Eingang“ mit Fotos neben dem Futtermittel-Formular (Bezug FM voreingestellt)
+- [ ] **Stufe 1:** server-rationsrechner.js auf der DS124 nach Vorlage pwa-nas-tailscale (Port 3004, /volume1/Gurktaler/rationsrechner, sharp, /api/health, x-api-key); als PM2-Prozess im NasMeister registrieren (config.json + pm2-setup.sh); PWA: Fotos je Rolle (Vorderseite, Analyse, Zusatzstoffe, Fütterungsempfehlung), Warteschlange in IndexedDB, Senden; PC: Ansicht „Etiketten-Eingang“ mit Fotos neben dem Futtermittel-Formular (Bezug FM voreingestellt)
 - [ ] **Stufe 2:** Tabelle futtermittel_bilder + Spalte futtermittel.ean; Reiter „Etikett“ im Futtermittel-Dialog; Abgleich mit Bestand (aktualisieren statt doppelt anlegen)
 - [ ] **Stufe 3:** Werte automatisch vorbefüllen, kostenfrei und lokal (Entscheidung 19.12.): Vergleichstest EasyOCR / Tesseract / RapidOCR mit 10–15 echten Etiketten; Sieger als eigenes Zusatzprogramm RationsrechnerOCR.exe, damit die Haupt-EXE schlank bleibt
 - [ ] **Stufe 4:** HTTPS über Tailscale → volle Offline-PWA (gemeinsam mit GartenMeister einrichten); Strichcode-Scanner
