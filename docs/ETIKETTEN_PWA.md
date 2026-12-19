@@ -128,7 +128,8 @@ Kunden- oder Pferdedaten.
    Umlaute und Binärdateien wie die Icons.
 2. Per SSH: `cd /volume1/Gurktaler/rationsrechner/nas && npm install` (für sharp).
 3. In PM2 registrieren und `pm2 save`. Dazu einen Eintrag in `pm2-setup.sh` und in `config.json`
-   vom NasMeister ergänzen (Name `rationsrechner`, Port 3004, Farbe).
+   vom NasMeister ergänzen (Name `rationsrechner`, Port 3004, Farbe). PM2 läuft bereits: Am
+   19.12.2026 meldete NasMeister alle 5 Apps als `online` mit PM2 und `/api/health` 200.
 4. Prüfen: `http://192.168.0.25:3004/api/health`, danach die Ampel im NasMeister.
 
 ## 3. Rationsrechner am PC: „Etiketten-Eingang“
