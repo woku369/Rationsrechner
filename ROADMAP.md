@@ -1,6 +1,6 @@
 # Rationsrechner für Pferde — Roadmap
 
-> Stand: März 2026 | v0.7
+> Stand: Dezember 2026 | v0.8.0
 > Repository: https://github.com/woku369/Rationsrechner
 
 ---
@@ -32,7 +32,7 @@ Die App wächst mit der Datenlage mit.
 
 ---
 
-## Aktueller Stand (v0.7 — März 2026)
+## Aktueller Stand (v0.8.0 — Dezember 2026)
 
 | Modul | Status |
 |---|---|
@@ -76,6 +76,15 @@ Die App wächst mit der Datenlage mit.
 | hiddenimports aller Views in PyInstaller-Spec | ✅ fertig (v0.7) |
 | DB-Schicht-Refaktorierung: direkte conn.execute() in Views → database.*-Funktionen | ✅ fertig (v0.7.2) |
 | pytest-Tests auf 60 erweitert (test_stockmass_validierung.py) | ✅ fertig (v0.7.2) |
+| Erhebungsblatt DOCX-Export (python-docx) | ✅ fertig (v0.7.1) |
+| Versionsnummer (APP_VERSION) in Fenstertitel + Sidebar | ✅ fertig (v0.7.1) |
+| Heu-Aminosäuren Faktor-10-Fix, FM/TS-Bezugsbasis im Futtermittel-Dialog | ✅ fertig (v0.8.0) |
+| Fehlende Aminosäurewerte als Untergrenze („unvollst. ≥") statt 0 | ✅ fertig (v0.8.0) |
+| Plausibilitätscheck Berechnungslogik (Lysin, Spurenelemente je kg KGW, Vit A/B1, Heu-Mindestmenge, Selen, Katalog) | ✅ fertig (v0.8.0) |
+| Bedarfsberechnung vollständig auf GfE 2014 (Energie nach Rassengruppe, pcv XP, Mineralstoffe, Spurenelemente, Vitamine; NRC nur Fallback) | ✅ fertig (v0.8.0) |
+| Neue Felder: pcv XP je Futtermittel (sonst geschätzt), BCS je Pferd (Energie-Korrektur) | ✅ fertig (v0.8.0) |
+| pytest-Tests auf 96 erweitert | ✅ fertig (v0.8.0) |
+| Nur noch lokaler Betrieb: build.bat baut aus dem Repo, Netzlaufwerk-Startskripte entfernt | ✅ fertig (v0.8.0) |
 
 ---
 
@@ -111,6 +120,7 @@ Die App wächst mit der Datenlage mit.
 - [x] pytest, test_bedarfsberechnung.py (17 Tests), test_rationsrechner.py (5 Tests) — v0.5/v0.6
 - [x] tests/test_optimierung.py (11 Tests) — v0.6
 - [x] **35 Tests gesamt** (v0.7)
+- [x] test_stockmass_validierung.py, test_fm_ts_aminosaeuren.py, test_plausibilitaet_2026_12.py — **96 Tests gesamt** (12/2026)
 - [ ] GitHub Actions Workflow
 
 ### 1.9 Win64-Standalone-EXE (PyInstaller) — v0.6 ✅
@@ -128,12 +138,15 @@ else:
 ```
 
 #### Build-Workflow
+
+Gearbeitet wird seit 12/2026 nur lokal (C:\Users\wolfg\Desktop\Rationsrechner + GitHub).
+Das Netzlaufwerk wird nicht mehr verwendet; der Ordner dort ist ein veralteter Stand
+vom März 2026. Mehrplatzbetrieb über das NAS folgt in Phase 4.1.
 ```bat
-xcopy /E /I "\\100.121.103.107\Gurktaler Daten\Rationsrechner" "C:\Build\Rationsrechner"
-cd C:\Build\Rationsrechner
-.venv\Scripts\activate
-pip install pyinstaller
-pyinstaller rationsrechner.spec
+cd C:\Users\wolfg\Desktop\Rationsrechner
+git pull
+build.bat            REM sichert vorherige EXE als dist\Rationsrechner_vorher.exe,
+                     REM baut neu nach dist\Rationsrechner.exe
 ```
 
 #### PyInstaller-Stolperstellen
@@ -146,6 +159,26 @@ pyinstaller rationsrechner.spec
 | 5 | Qt-Plugins | PyInstaller bündelt qwindows.dll automatisch |
 | 6 | Lazy imports in Funktionskörpern (views.*) | Alle Views explizit in hiddenimports im Spec aufführen |
 | 7 | Unbehandelte Qt-Slot-Exception → stiller Crash bei --windowed | Globaler sys.excepthook in main.py + try/except pro Dialog |
+| 8 | build.bat kopierte veraltete Quellen vom Netzlaufwerk (ohne validierung.py, ANLEITUNGEN.md) | Build direkt aus dem Repo (12/2026) |
+
+### 1.10 Fachliche Plausibilität & GfE 2014 — 12/2026
+
+> Details und Quellen: docs/PLAUSIBILITAETSCHECK_2026-12.md
+
+- [x] Heu-Aminosäuren (Faktor 10), FM/TS-Umrechnung, unvollständige AS-Werte gekennzeichnet
+- [x] Lysin nach NRC, Spurenelemente je kg KGW, Vit A/B1, Heu-Untergrenze 1,5 kg TS/100 kg, Selen-Grenze, Katalogfehler (M1–M4, M9, N1, N4, N6)
+- [x] Alle Bedarfswerte nach GfE 2014 (H7, M5, M6 entschieden); Vit E und B1 bei Arbeit ×2 (N2)
+- [x] pcv XP als Proteinmaßstab, Rohprotein nur noch Orientierung
+- [ ] **M10:** Energiewerte der Heuqualitäten an Gruber-Tabelle anpassen („Gering" vermutlich zu hoch)
+- [ ] **Export:** export_module.py (Word/PDF) zeigt noch Rohprotein statt pcv XP; Encoding-Zeichensalat (N8)
+- [ ] Alt-Diagnose „MIM" in der DB auf „PSSM2_MIM" migrieren (sonst Myopathie-Zuschläge inaktiv)
+- [ ] Heu-Jod hinterlegen; Leckstein (Na, J) bilanzierbar machen
+- [ ] M8: Heu-NSC-Schätzung je Qualität belegen (relevant für Rehepferde)
+- [ ] N3: natürliches Vit E (d-α-Tocopherol) in IE umrechnen (1 mg ≈ 1,49 IE)
+- [ ] N5: Dicalciumphosphat bilanziert nur Ca, nicht P (Schema: ein Feld je Supplement)
+- [ ] Unbelegte Zuschläge prüfen: Senioren, Jungpferde, Trächtigkeit/Laktation (N7), Hengste; Methionin-„Bedarf" (M7)
+- [ ] Datenpflege: Norbert (Hufrehe, BCS, aktuelle Ration), Uschi (MIM), pcv XP für eigene Futtermittel
+- [x] Versionssprung auf v0.8.0 für die GfE-Umstellung
 
 ---
 
@@ -158,7 +191,7 @@ pyinstaller rationsrechner.spec
 - [x] Ist/Plan/Archiv-Workflow: Status-Feld in DB, automatisches Archivieren beim Überschreiben — v0.7
 - [x] Timeline-Dialog: alle Schemata (Ist/Plan/Archiv) farbcodiert, Plan → Ist übernehmen, In Rechner laden — v0.7
 - [x] Vorher/Nachher-PDF: Ist vs. Plan mit Änderungsübersicht und Nährstoffvergleich — v0.7
-- [ ] BCS-Verlauf (Gewicht + BCS-Note über Zeit)
+- [ ] BCS-Verlauf (Gewicht + BCS-Note über Zeit) — BCS-Feld je Pferd existiert seit 12/2026, Verlauf fehlt noch
 
 ### 2.2 Druckbares Fütterungsprotokoll
 - [x] Stallzettel PDF (Futtermittel, Mengen, Mahlzeiten) — v0.5
@@ -168,7 +201,7 @@ pyinstaller rationsrechner.spec
 
 ### 2.3 Optimierungslogik
 - [x] Antagonismus-Matrix + Supplement-Sperre — v0.5
-- [ ] Visuelle Hervorhebung im Optimierungsassistenten (Defizit_blockiert-Kachel)
+- [x] Visuelle Hervorhebung im Optimierungsassistenten (Defizit_blockiert-Kachel ⛔, kritische Überversorgung) — 12/2026
 
 ### 2.4 Kunden- & Tierarztnotizen
 - [ ] Freitext-Felder notizen_berater und notizen_tierarzt in pferde-Tabelle
@@ -176,8 +209,10 @@ pyinstaller rationsrechner.spec
 
 ### 2.5 Auto-Backup & Branding
 - [ ] Auto-Backup der DB vor Schema-Migrationen
-- [ ] Programm-Icon + Splash-Screen
-- [ ] Versionsnummer im Fenstertitel / Über-Dialog
+- [ ] Regelmäßiges Backup von Arbeits-DB (%APPDATA%\Rationsrechner) und Stamm-DB (Repo, nicht in Git) — seit Verzicht aufs Netzlaufwerk nur auf einem PC
+- [ ] Programm-Icon + Splash-Screen (assets/icon.ico fehlt noch, Spec ist vorbereitet)
+- [x] Versionsnummer im Fenstertitel + Sidebar — v0.7.1
+- [ ] Über-Dialog
 
 ---
 
@@ -232,6 +267,8 @@ pyinstaller rationsrechner.spec
 > Erst wenn Phase 1+2 stabil. PostgreSQL ist eine eigene Komplexitätsklasse.
 > Vollständige Doku: SYNC_NAS_TAILSCALE.md
 
+- [ ] Verteilung der EXE an mehrere PCs neu festlegen (seit 12/2026 kein Netzlaufwerk-Deploy mehr)
+- [ ] Seed-DB im Build nur mit Stammdaten (derzeit enthält sie die lokalen Kunden/Pferde)
 - [ ] PostgreSQL 16 als Docker-Container auf NAS
 - [ ] database.py Dual-Mode: config.ini → mode = sqlite oder mode = postgres
 - [ ] SQL-Syntax portieren (? → %s, AUTOINCREMENT → SERIAL, datetime('now') → NOW())
@@ -271,7 +308,7 @@ connect_timeout = 5
 | Berechnung | Python 3.13, reine stdlib + eigene Module |
 | Datenbank (Dev) | SQLite 3 |
 | Datenbank (Prod, Phase 4) | PostgreSQL 16 via Tailscale |
-| Export | openpyxl (XLSX), reportlab (PDF) |
+| Export | openpyxl (XLSX), reportlab (PDF), python-docx (DOCX) |
 | Tests | pytest |
 | Packaging | PyInstaller 6.x |
 | Versionskontrolle | Git / GitHub |
