@@ -258,6 +258,17 @@ build.bat            REM sichert vorherige EXE als dist\Rationsrechner_vorher.ex
 - [ ] Versionsprüfung beim Start → optionaler Download
 - [ ] Nur additiv — Benutzerdaten werden nie überschrieben
 
+### 3.5 Etiketten-Erfassung per Handy (PWA für Android)
+
+> Lösungsskizze: docs/ETIKETTEN_PWA.md — Muster wie die Beet-PWA vom GartenMeister.
+> Handy → NAS-Eingang (nur Fotos, Port 3004) → Rationsrechner am PC (bleibt Master, DB bleibt lokal).
+
+- [ ] **Stufe 1:** server-rationsrechner.js auf der DS124 (Port 3004, Node ohne Fremdpakete); PWA: Fotos je Rolle (Vorderseite, Analyse, Zusatzstoffe, Fütterungsempfehlung), Warteschlange in IndexedDB, Senden; PC: Ansicht „Etiketten-Eingang“ mit Fotos neben dem Futtermittel-Formular (Bezug FM voreingestellt)
+- [ ] **Stufe 2:** Tabelle futtermittel_bilder + Spalte futtermittel.ean; Reiter „Etikett“ im Futtermittel-Dialog; Abgleich mit Bestand (aktualisieren statt doppelt anlegen)
+- [ ] **Stufe 3:** Werte automatisch vorbefüllen — Entscheidung offen: KI-Bilderkennung (Claude API) oder EasyOCR in der EXE
+- [ ] **Stufe 4:** HTTPS über Tailscale → volle Offline-PWA; Strichcode-Scanner
+- [ ] **Befund:** Der vorhandene OCR-Import (EasyOCR) funktioniert in der EXE nicht, weil easyocr/cv2 nicht im Build-Python sind. Reparieren oder Knopf in der EXE ausblenden
+
 ---
 
 ## Phase 4 — Infrastruktur & Vertrieb (2027)
