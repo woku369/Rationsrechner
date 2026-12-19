@@ -145,9 +145,8 @@ vom März 2026. Mehrplatzbetrieb über das NAS folgt in Phase 4.1.
 ```bat
 cd C:\Users\wolfg\Desktop\Rationsrechner
 git pull
-build.bat            REM baut nach C:\Build\dist, sichert vorherige EXE als
-                     REM Rationsrechner_vorher.exe, kopiert neue EXE in den Repo-Ordner
-build.bat --no-copy  REM nur bauen
+build.bat            REM sichert vorherige EXE als dist\Rationsrechner_vorher.exe,
+                     REM baut neu nach dist\Rationsrechner.exe
 ```
 
 #### PyInstaller-Stolperstellen
