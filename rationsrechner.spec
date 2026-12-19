@@ -6,7 +6,7 @@
 from PyInstaller.building.build_main import Analysis, PYZ, EXE, COLLECT
 import os
 
-# Projektverzeichnis (absolut, damit der Spec auch aus C:\Build funktioniert)
+# Projektverzeichnis (absolut, unabhängig vom Arbeitsverzeichnis beim Aufruf)
 PROJECT_DIR = os.path.dirname(os.path.abspath(SPEC))  # noqa: F821
 
 a = Analysis(
