@@ -44,6 +44,7 @@ from views.rations_view import RationsView
 from views.dashboard_view import DashboardView
 from views.supplement_view import SupplementView
 from views.anleitungen_view import AnleitungenView
+from views.etiketten_view import EtikettenView
 
 
 # ---------------------------------------------------------------------------
@@ -249,6 +250,7 @@ class MainWindow(QMainWindow):
             "dashboard":    DashboardView(),
             "kunden":       KundenView(),
             "futtermittel": FuttermittelView(),
+            "etiketten":    EtikettenView(),
             "supplemente":  SupplementView(),
             "ration":       RationsView(),
             "anleitung":    AnleitungenView(),
@@ -295,6 +297,7 @@ class MainWindow(QMainWindow):
             ("dashboard",    "Dashboard",       "⊞"),
             ("kunden",       "Kunden & Pferde", "●"),
             ("futtermittel", "Futtermittel",    "◈"),
+            ("etiketten",    "Etiketten-Eingang", "▤"),
             ("supplemente",  "Supplemente",     "✦"),
             ("ration",       "Rationsrechner",  "⊕"),
             ("anleitung",    "Anleitung",       "❓"),
@@ -376,6 +379,9 @@ class MainWindow(QMainWindow):
             self.views["dashboard"].aktualisiere()
         elif key == "ration":
             self.views["ration"].lade_pferde()
+        elif key == "futtermittel":
+            # Aus dem Etiketten-Eingang übernommene Futtermittel sofort zeigen
+            self.views["futtermittel"]._lade_daten()
 
 
 # ---------------------------------------------------------------------------

@@ -37,6 +37,12 @@ Desktop.ini
 # Dokumente / Sensible Dateien
 *.pdf
 
+# Etiketten-Eingang (lokale Ablage im Entwicklungsmodus, enthält NAS-Schlüssel)
+/etiketten/
+
+# NAS-Server: Abhängigkeiten werden auf dem NAS installiert
+nas/node_modules/
+
 # Datenbanken
 *.db
 *.sqlite

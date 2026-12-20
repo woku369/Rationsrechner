@@ -260,16 +260,19 @@ build.bat            REM sichert vorherige EXE als dist\Rationsrechner_vorher.ex
 
 ### 3.5 Etiketten-Erfassung per Handy (PWA für Android)
 
-> Lösungsskizze: docs/ETIKETTEN_PWA.md — Muster wie die Beet-PWA vom GartenMeister.
-> Handy → NAS-Eingang (nur Fotos, Port 3004) → Rationsrechner am PC (bleibt Master, DB bleibt lokal).
+> Konzept und Inbetriebnahme: docs/ETIKETTEN_PWA.md — Muster wie die Beet-PWA vom GartenMeister.
+> Handy → NAS-Eingang (nur Fotos, Port 3007) → Rationsrechner am PC (bleibt Master, DB bleibt lokal).
 
-- [ ] **Stufe 1:** server-rationsrechner.js auf der DS124 nach Vorlage pwa-nas-tailscale (Port 3004, /volume1/Gurktaler/rationsrechner, sharp, /api/health, x-api-key); als PM2-Prozess im NasMeister registrieren (config.json + pm2-setup.sh); PWA: Fotos je Rolle (Vorderseite, Analyse, Zusatzstoffe, Fütterungsempfehlung), Warteschlange in IndexedDB, Senden; PC: Ansicht „Etiketten-Eingang“ mit Fotos neben dem Futtermittel-Formular (Bezug FM voreingestellt)
+- [x] **Stufe 1 – Code (19.12.2026):** `nas/server-rationsrechner.js` nach Vorlage pwa-nas-tailscale (Port 3007, /api/health, x-api-key, safeWriteJson mit Backups, Aufräumen nach 30 Tagen), ohne Fremdpakete (kein sharp, kein npm install); PWA `nas/public/etiketten/` (Fotos je Rolle, Verkleinerung auf 2400 px, Entwurf und Warteschlange in IndexedDB, Schlüssel-Abfrage, Status „übernommen/verworfen“); PC: Ansicht „Etiketten-Eingang“ (`views/etiketten_view.py`, `etiketten_eingang.py`) mit zoombaren Fotos neben dem Futtermittel-Formular (FM voreingestellt, „Bestehendes aktualisieren“ rechnet gespeicherte TS-Werte für die Eingabe auf FM um), offene Meldungen werden nachgereicht; NasMeister: Eintrag in config.json + pm2-setup.sh. Getestet: Server-Endpunkte, PC-Logik (10 pytest), PWA Ende-zu-Ende in Edge
+- [x] **Stufe 1 – Server auf dem NAS (20.12.2026):** `nas/` nach /volume1/Gurktaler/rationsrechner/nas kopiert, Schlüssel gesetzt, unter PM2 (root) gestartet und gespeichert, NasMeister-Eintrag aktiv, EXE neu gebaut. Port 3007, weil 3004 von der HufMacherin belegt ist
+- [x] **Stufe 1 – Test (20.12.2026):** am Poco X7 Pro installiert, zwei Testaufnahmen gesendet (Schlüsselabfrage, Verkleinerung ok), am PC abgeholt und verworfen, Status auf dem NAS „verworfen“
+- [ ] **Stufe 1 – erstes echtes Etikett:** Futtersack fotografieren (Vorderseite, Analyse, Zusatzstoffe), am PC „Als neues Futtermittel anlegen“, Lesbarkeit der Analysewerte im Zoom prüfen
 - [ ] **Stufe 2:** Tabelle futtermittel_bilder + Spalte futtermittel.ean; Reiter „Etikett“ im Futtermittel-Dialog; Abgleich mit Bestand (aktualisieren statt doppelt anlegen)
 - [ ] **Stufe 3:** Werte automatisch vorbefüllen, kostenfrei und lokal (Entscheidung 19.12.): Vergleichstest EasyOCR / Tesseract / RapidOCR mit 10–15 echten Etiketten; Sieger als eigenes Zusatzprogramm RationsrechnerOCR.exe, damit die Haupt-EXE schlank bleibt
 - [ ] **Stufe 4:** HTTPS über Tailscale → volle Offline-PWA (gemeinsam mit GartenMeister einrichten); Strichcode-Scanner
 - [ ] **Befund:** Der vorhandene OCR-Import (EasyOCR) funktioniert in der EXE nicht, weil easyocr/cv2 nicht im Build-Python sind. Bis Stufe 3 den Knopf in der EXE ausblenden oder mit Hinweis versehen
 
-Entscheidungen 19.12.2026: eigener Server (Port 3004), OCR kostenfrei/lokal, HTTPS zunächst wie beim GartenMeister über http://
+Entscheidungen 19.12.2026: eigener Server (Port 3004, am 20.12. auf 3007 verlegt), OCR kostenfrei/lokal, HTTPS zunächst wie beim GartenMeister über http://
 
 ---
 

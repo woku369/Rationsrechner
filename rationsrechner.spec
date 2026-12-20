@@ -30,6 +30,7 @@ a = Analysis(
         'optimierung',
         'validierung',
         'ocr_import',   # OCR-Modul (easyocr/cv2 optional – ImportError wird abgefangen)
+        'etiketten_eingang',
         # Views – explizit angeben da lazy imports manchmal übersehen werden
         'views',
         'views.rations_view',
@@ -41,6 +42,7 @@ a = Analysis(
         'views.supplement_view',
         'views.anleitungen_view',
         'views.verlauf_view',
+        'views.etiketten_view',
         # PyQt6-Extras
         'PyQt6.sip',
         'PyQt6.QtPrintSupport',
