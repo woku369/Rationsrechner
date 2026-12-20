@@ -1,0 +1,14 @@
+{
+  "name": "rationsrechner-nas",
+  "version": "1.0.0",
+  "description": "Rationsrechner NAS-Eingang: Etikettenfotos vom Handy für den Rationsrechner am PC",
+  "main": "server-rationsrechner.js",
+  "scripts": {
+    "start": "node server-rationsrechner.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "UNLICENSED",
+  "private": true
+}

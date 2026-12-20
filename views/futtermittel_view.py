@@ -38,11 +38,23 @@ class OCRThread(QThread):
 class FuttermittelDialog(QDialog):
     """Dialog zum Anlegen/Bearbeiten eines Futtermittels."""
 
-    def __init__(self, futtermittel: dict = None, parent=None):
+    def __init__(self, futtermittel: dict = None, parent=None, werte_je_fm: bool = False):
+        """werte_je_fm: Nährwerte je kg FM anzeigen und erfassen (Etikett).
+        Gespeicherte TS-Werte eines bestehenden Futtermittels werden dafür
+        auf FM umgerechnet, damit beim Speichern alle Felder einheitlich
+        zurück auf TS gehen."""
         super().__init__(parent)
-        self.fm = futtermittel or {}
+        self.fm = dict(futtermittel or {})
+        self._werte_je_fm = werte_je_fm or not self.fm.get("id")
+        if werte_je_fm and self.fm.get("id"):
+            w = self.fm.get("wassergehalt_pct")
+            ts_anteil = 1.0 - (12.0 if w is None else w) / 100.0
+            for k in database.TS_NAEHR_FELDER:
+                if self.fm.get(k) is not None:
+                    self.fm[k] = self.fm[k] * ts_anteil
         self._gespeichert = False  # Guard gegen Doppel-Speichern (Signal-Mehrfachaufruf)
-        self.setWindowTitle("Futtermittel bearbeiten" if futtermittel else "Neues Futtermittel")
+        self.gespeicherte_id = None
+        self.setWindowTitle("Futtermittel bearbeiten" if self.fm.get("id") else "Neues Futtermittel")
         self.setMinimumWidth(700)
         self.setMinimumHeight(600)
         self._setup_ui()
@@ -91,8 +103,9 @@ class FuttermittelDialog(QDialog):
         self.bezug_combo.addItem("je kg TS (Trockenmasse) – wie gespeichert", "TS")
         self.bezug_combo.addItem("je kg FM (Etikett, wie gefüttert) – wird umgerechnet", "FM")
         # Neues Futtermittel: Werte kommen meist vom Etikett → FM vorwählen.
-        # Bestehendes Futtermittel: Felder zeigen gespeicherte TS-Werte → TS.
-        self.bezug_combo.setCurrentIndex(0 if self.fm.get("id") else 1)
+        # Bestehendes Futtermittel: Felder zeigen gespeicherte TS-Werte → TS,
+        # außer sie wurden für eine Etikett-Aktualisierung auf FM umgerechnet.
+        self.bezug_combo.setCurrentIndex(1 if self._werte_je_fm else 0)
         self.bezug_combo.setToolTip(
             "Bei 'FM' werden beim Speichern alle Nährwerte (inkl. Energie) "
             "durch (1 − Wassergehalt/100) geteilt. Die Feldbeschriftungen "
@@ -316,7 +329,7 @@ class FuttermittelDialog(QDialog):
             daten["id"] = self.fm["id"]
 
         self._gespeichert = True   # Guard setzen – ab hier kein zweites Speichern
-        database.speichere_futtermittel(daten)
+        self.gespeicherte_id = database.speichere_futtermittel(daten)
         self.accept()
 
 

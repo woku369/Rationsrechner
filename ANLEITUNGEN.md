@@ -120,6 +120,38 @@ Typische Wassergehalte:
 - Kraftfutter/Pellets: 10–14%
 - Öl: 0%
 
+### Etiketten per Handy erfassen (Etiketten-Eingang)
+Etiketten von Futtersäcken, Mineral- und Zusatzfutter im Stall mit dem Handy fotografieren
+und am PC als Futtermittel übernehmen. Die Fotos laufen über das NAS. Die Datenbank bleibt am PC.
+
+**Am Handy** (Chrome):
+1. Mit eingeschaltetem Tailscale `http://100.121.103.107:3007/etiketten/` öffnen (geht zu Hause
+   und unterwegs), einmal „Zum Startbildschirm hinzufügen“
+2. "📷 Foto aufnehmen": zuerst die Vorderseite, dann die **Analytischen Bestandteile**, dann die
+   **Zusatzstoffe je kg**. Was ein Foto zeigt, lässt sich unter jedem Bild ändern.
+3. Produktname, Hersteller, Kategorie, EAN und Notiz sind freiwillig
+4. "Speichern & senden". Ohne Netz wartet die Aufnahme am Handy und geht von selbst raus,
+   sobald wieder Verbindung besteht.
+5. Beim ersten Senden fragt die App nach dem Zugangsschlüssel des NAS-Eingangs
+6. Unter "Gesendet" steht, ob der PC die Aufnahme schon übernommen hat
+
+**Am PC:**
+1. Sidebar → "Etiketten-Eingang". Neue Aufnahmen werden beim Öffnen automatisch abgeholt
+   (oder "⟳ Vom NAS abholen"). Beim ersten Mal unter "Verbindung …" Adresse und Schlüssel eintragen.
+2. Links die Aufnahme wählen. Rechts erscheint gleich das Foto mit den Analysewerten
+   (Mausrad = Zoom, Ziehen = Verschieben, "↻ Drehen").
+3. "+ Als neues Futtermittel anlegen …" öffnet das Formular **neben** den Fotos. Name, Hersteller,
+   Kategorie und Datenquelle (mit EAN) sind schon ausgefüllt, "Nährwerte eingegeben" steht auf
+   **je kg FM (Etikett)**. Werte so eintippen, wie sie auf dem Etikett stehen, und den
+   Wassergehalt prüfen. Beim Speichern rechnet die App auf TS um.
+4. Gibt es das Futtermittel schon (z. B. neue Rezeptur): "Bestehendes aktualisieren …".
+   Die gespeicherten Werte werden dann ebenfalls je kg FM angezeigt.
+5. Unscharfe oder doppelte Aufnahmen: "Verwerfen"
+
+Übernommene Fotos bleiben am PC als Beleg (Ordner `etiketten` neben der Datenbank, in der EXE
+unter `%APPDATA%\Rationsrechner\etiketten`). Ist das NAS beim Übernehmen nicht erreichbar,
+meldet der PC das Ergebnis beim nächsten Abholen nach.
+
 ---
 
 ## 4. Supplemente verwalten

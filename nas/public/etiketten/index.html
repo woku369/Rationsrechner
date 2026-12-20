@@ -1,0 +1,638 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#2e4057">
+<link rel="manifest" href="/etiketten/manifest.json">
+<link rel="icon" type="image/png" href="/etiketten/icon-192.png">
+<link rel="apple-touch-icon" href="/etiketten/icon-192.png">
+<title>Rationsrechner Etiketten</title>
+<style>
+:root {
+  --bg: #eef0f3; --surface: #ffffff; --ink: #1b2430; --muted: #5b6676; --line: #d2d8e0;
+  --accent: #2e4057; --accent-ink: #ffffff; --warn: #a45f00; --warn-soft: #f8e8cc;
+  --bad: #b3402a; --ok: #2f7d3a; --ok-soft: #dcefdc; --info: #2a6f97; --info-soft: #dbeaf3;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #11161d; --surface: #1a212b; --ink: #e5eaf0; --muted: #9aa5b3; --line: #2c3644;
+    --accent: #7fa3cf; --accent-ink: #0d1520; --warn: #e0a04a; --warn-soft: #3a2d14;
+    --bad: #e07a63; --ok: #7bc47f; --ok-soft: #1c3320; --info: #6cb4de; --info-soft: #1d3442;
+    color-scheme: dark;
+  }
+}
+[hidden] { display: none !important; }
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+body {
+  background: var(--bg); color: var(--ink); font-family: var(--font); font-size: 16px;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(96px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px));
+  -webkit-tap-highlight-color: transparent;
+}
+button, input, select, textarea { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.app { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+.top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.brand { font-weight: 700; font-size: 1.25rem; margin: 0; }
+.brand small { display: block; font-weight: 500; font-size: .8rem; color: var(--muted); }
+.spacer { flex: 1; }
+.pill { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; font-size: .9rem; }
+.pill .dot { width: 11px; height: 11px; border-radius: 50%; background: var(--ok); flex: none; }
+.pill.off .dot { background: var(--warn); }
+.pill.busy .dot { background: var(--accent); animation: pulse 1s infinite; }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .pill.busy .dot { animation: none; } }
+
+.seg { display: flex; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--surface); }
+.seg button { flex: 1; min-height: 48px; border: 0; background: transparent; font-weight: 600; color: var(--muted); }
+.seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
+
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px; display: flex; flex-direction: column; gap: 12px; }
+.card h2 { margin: 0; font-size: .78rem; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.btn { min-height: 48px; padding: 0 18px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); font-weight: 600; }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.danger { color: var(--bad); }
+.btn:disabled { opacity: .55; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.row .btn { flex: 1; }
+.big { min-height: 64px; font-size: 1.05rem; }
+
+.fotos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.foto { position: relative; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: var(--bg); display: flex; flex-direction: column; }
+.foto img { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; display: block; background: #0002; }
+.foto select { border: 0; border-top: 1px solid var(--line); min-height: 44px; padding: 0 8px; background: var(--surface); font-size: .85rem; }
+.foto .x { position: absolute; top: 6px; right: 6px; width: 40px; height: 40px; border-radius: 50%; border: 0; background: #000a; color: #fff; font-size: 1.3rem; line-height: 1; }
+.foto .nr { position: absolute; top: 6px; left: 6px; min-width: 28px; height: 28px; border-radius: 99px; background: #000a; color: #fff; font-size: .85rem; font-weight: 700; display: grid; place-items: center; padding: 0 8px; }
+.leer { color: var(--muted); font-size: .92rem; }
+
+.f { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); font-weight: 600; }
+.field { width: 100%; min-height: 48px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); font-weight: 400; font-size: 1rem; }
+textarea.field { min-height: 80px; resize: vertical; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chips button { min-height: 44px; padding: 0 14px; border-radius: 99px; border: 1px solid var(--line); background: var(--bg); font-weight: 600; }
+.chips button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+
+.liste { display: flex; flex-direction: column; gap: 10px; }
+.eintrag { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 12px; align-items: start; }
+.eintrag img { width: 72px; height: 96px; object-fit: cover; border-radius: 8px; background: #0002; }
+.eintrag .titel { font-weight: 700; overflow-wrap: anywhere; }
+.eintrag .meta { color: var(--muted); font-size: .85rem; margin-top: 2px; }
+.eintrag .aktionen { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+.eintrag .aktionen .btn { min-height: 40px; padding: 0 12px; font-size: .9rem; }
+.badge { display: inline-block; margin-top: 6px; font-size: .78rem; padding: 3px 10px; border-radius: 99px; font-weight: 700; }
+.badge.wartet { background: var(--warn-soft); color: var(--warn); }
+.badge.neu { background: var(--info-soft); color: var(--info); }
+.badge.uebernommen { background: var(--ok-soft); color: var(--ok); }
+.badge.verworfen { background: var(--bg); color: var(--muted); border: 1px solid var(--line); }
+.hint { font-size: .88rem; color: var(--muted); background: var(--bg); border-radius: 10px; padding: 10px 12px; margin: 0; }
+.hint.warn { background: var(--warn-soft); color: var(--warn); }
+
+.footer { position: fixed; inset: auto 0 0 0; padding: 10px max(16px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); background: var(--surface); border-top: 1px solid var(--line); z-index: 10; }
+.footer .inner { max-width: 720px; margin: 0 auto; display: flex; gap: 8px; }
+.footer .btn { min-height: 56px; }
+.footer .btn.primary { flex: 1; }
+
+.sheet { position: fixed; inset: auto 0 0 0; background: var(--surface); border-top: 1px solid var(--line); border-radius: 18px 18px 0 0; padding: 18px max(16px, env(safe-area-inset-right, 0px)) max(18px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); box-shadow: 0 -8px 30px rgba(0,0,0,.25); z-index: 20; }
+.sheet .inner { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; }
+.sheet h3 { margin: 0; }
+.toast { position: fixed; left: 50%; bottom: calc(max(10px, env(safe-area-inset-bottom, 0px)) + 86px); transform: translateX(-50%); background: var(--ink); color: var(--bg); padding: 12px 18px; border-radius: 99px; z-index: 30; max-width: calc(100% - 32px); text-align: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header class="top">
+    <h1 class="brand">Etiketten <small>Rationsrechner · Futterkammer</small></h1>
+    <span class="spacer"></span>
+    <span id="status" class="pill" role="status" aria-live="polite"><span class="dot"></span><span id="statusText">…</span></span>
+  </header>
+
+  <div class="seg" role="group" aria-label="Ansicht">
+    <button data-tab="neu" aria-pressed="true">Neue Aufnahme</button>
+    <button data-tab="liste" aria-pressed="false" id="tabListe">Gesendet</button>
+  </div>
+
+  <!-- ===== Neue Aufnahme ===== -->
+  <section id="viewNeu" class="app" aria-label="Neue Aufnahme">
+    <div class="card">
+      <h2>Fotos</h2>
+      <div class="fotos" id="fotos"></div>
+      <p class="leer" id="fotosLeer">Noch kein Foto. Am besten: 1. Vorderseite, 2. Analytische Bestandteile, 3. Zusatzstoffe je kg. Etikett möglichst gerade und formatfüllend, ohne Blitz-Spiegelung.</p>
+      <div class="row">
+        <button class="btn primary big" id="btnKamera">📷 Foto aufnehmen</button>
+        <button class="btn big" id="btnGalerie">🖼 Aus Galerie</button>
+      </div>
+      <input type="file" id="inKamera" accept="image/*" capture="environment" hidden>
+      <input type="file" id="inGalerie" accept="image/*" multiple hidden>
+    </div>
+
+    <div class="card">
+      <h2>Angaben (alles optional)</h2>
+      <label class="f">Produktname
+        <input class="field" id="produktname" autocomplete="off" enterkeyhint="next">
+      </label>
+      <label class="f">Hersteller
+        <input class="field" id="hersteller" list="herstellerListe" autocomplete="off" enterkeyhint="next">
+        <datalist id="herstellerListe"></datalist>
+      </label>
+      <div class="f">Kategorie
+        <div class="chips" id="kategorie" role="group" aria-label="Kategorie"></div>
+      </div>
+      <label class="f">EAN (Nummer unter dem Strichcode)
+        <input class="field" id="ean" inputmode="numeric" pattern="[0-9]*" autocomplete="off" maxlength="14">
+      </label>
+      <label class="f">Notiz
+        <textarea class="field" id="notiz" placeholder="z. B. Sack von Uschi, neue Rezeptur?"></textarea>
+      </label>
+    </div>
+  </section>
+
+  <!-- ===== Gesendet ===== -->
+  <section id="viewListe" class="app" aria-label="Gesendete Aufnahmen" hidden>
+    <p class="hint" id="listeHinweis">Aufnahmen bleiben hier, bis der Rationsrechner am PC sie übernommen oder verworfen hat.</p>
+    <div class="liste" id="liste"></div>
+    <div class="row">
+      <button class="btn" id="btnAktualisieren">Status aktualisieren</button>
+      <button class="btn" id="btnSchluessel">Zugangsschlüssel</button>
+    </div>
+  </section>
+</div>
+
+<div class="footer" id="footerNeu">
+  <div class="inner">
+    <button class="btn danger" id="btnVerwerfen">Verwerfen</button>
+    <button class="btn primary" id="btnSenden" disabled>Speichern &amp; senden</button>
+  </div>
+</div>
+
+<div class="sheet" id="sheetKey" hidden>
+  <div class="inner">
+    <h3>Zugangsschlüssel</h3>
+    <p class="hint">Der NAS-Eingang ist mit einem Schlüssel geschützt (Umgebungsvariable <code>API_KEY</code> in PM2). Er wird nur auf diesem Handy gespeichert.</p>
+    <input class="field" id="keyInput" type="password" autocomplete="off">
+    <div class="row">
+      <button class="btn" id="keyAbbrechen">Abbrechen</button>
+      <button class="btn primary" id="keySpeichern">Speichern</button>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast" hidden></div>
+
+<script>
+"use strict";
+/* ===== Konstanten ===== */
+const ROLLEN = [
+  ["vorderseite", "Vorderseite"],
+  ["analyse", "Analytische Bestandteile"],
+  ["zusatzstoffe", "Zusatzstoffe je kg"],
+  ["fuetterung", "Fütterungsempfehlung"],
+  ["sonstiges", "Sonstiges"],
+];
+// Schlüssel wie KATEGORIEN im Rationsrechner (views/futtermittel_view.py)
+const KATEGORIEN = [
+  ["Heu", "Heu"], ["Raufutter", "Raufutter"], ["Kraftfutter", "Kraftfutter"],
+  ["Ergaenzungsfutter", "Ergänzungsfutter"], ["Mineralfutter", "Mineralfutter"], ["Rohstoff", "Rohstoff / Öl"],
+];
+const MAX_SEITE = 2400, JPEG_Q = 0.85, THUMB_SEITE = 240;
+const LS_KEY = "rr_api_key", LS_HERSTELLER = "rr_hersteller";
+const ERLEDIGT_BEHALTEN_MS = 30 * 24 * 3600 * 1000;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const uid = () => (self.crypto && crypto.randomUUID) ? crypto.randomUUID() : "id-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+const ls = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} },
+};
+const rolleName = r => (ROLLEN.find(x => x[0] === r) || ROLLEN[4])[1];
+
+/* ===== IndexedDB: Warteschlange + Entwurf (überlebt Neuladen und Funklöcher) ===== */
+let dbPromise = null;
+function db() {
+  if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
+    const req = indexedDB.open("rr-etiketten", 1);
+    req.onupgradeneeded = () => {
+      req.result.createObjectStore("aufnahmen", { keyPath: "clientRef" });
+      req.result.createObjectStore("entwurf");
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  return dbPromise;
+}
+async function idb(store, mode, fn) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction(store, mode);
+    const r = fn(tx.objectStore(store));
+    tx.oncomplete = () => resolve(r && "result" in r ? r.result : undefined);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("Speichern abgebrochen (Speicher voll?)"));
+  });
+}
+const alleAufnahmen = () => idb("aufnahmen", "readonly", s => s.getAll());
+const speichereAufnahme = a => idb("aufnahmen", "readwrite", s => s.put(a));
+const loescheAufnahme = ref => idb("aufnahmen", "readwrite", s => s.delete(ref));
+const ladeEntwurf = () => idb("entwurf", "readonly", s => s.get("aktuell"));
+const speichereEntwurf = e => idb("entwurf", "readwrite", s => s.put(e, "aktuell"));
+const loescheEntwurf = () => idb("entwurf", "readwrite", s => s.delete("aktuell"));
+
+/* ===== Zustand ===== */
+function leererEntwurf() {
+  return { fotos: [], produktname: "", hersteller: "", kategorie: "", ean: "", notiz: "" };
+}
+let E = leererEntwurf();
+let aufnahmen = [];
+let online = null, sendetGerade = false, letzterFehler = "";
+
+/* ===== Fotos verkleinern (Kamera-Original bleibt in der Galerie) ===== */
+async function ladeBild(file) {
+  if (self.createImageBitmap) {
+    try { return await createImageBitmap(file, { imageOrientation: "from-image" }); } catch (e) {}
+  }
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => { URL.revokeObjectURL(img.src); resolve(img); };
+    img.onerror = () => reject(new Error("Bildformat wird nicht unterstützt"));
+    img.src = URL.createObjectURL(file);
+  });
+}
+function zeichne(bild, maxSeite) {
+  const w = bild.width, h = bild.height, f = Math.min(1, maxSeite / Math.max(w, h));
+  const c = document.createElement("canvas");
+  c.width = Math.round(w * f); c.height = Math.round(h * f);
+  c.getContext("2d").drawImage(bild, 0, 0, c.width, c.height);
+  return c;
+}
+async function verarbeiteFoto(file) {
+  const bild = await ladeBild(file);
+  const gross = zeichne(bild, MAX_SEITE);
+  const blob = await new Promise(r => gross.toBlob(r, "image/jpeg", JPEG_Q));
+  const thumb = zeichne(bild, THUMB_SEITE).toDataURL("image/jpeg", 0.7);
+  if (bild.close) bild.close();
+  if (!blob) throw new Error("Foto konnte nicht verkleinert werden");
+  return { id: uid(), blob, thumb };
+}
+function standardRolle() {
+  const belegt = new Set(E.fotos.map(f => f.rolle));
+  return (["vorderseite", "analyse", "zusatzstoffe"].find(r => !belegt.has(r))) || "sonstiges";
+}
+async function fotosHinzufuegen(files) {
+  for (const file of files) {
+    try {
+      const f = await verarbeiteFoto(file);
+      f.rolle = standardRolle();
+      E.fotos.push(f);
+    } catch (e) {
+      toast("Foto nicht lesbar: " + e.message);
+    }
+  }
+  await entwurfSichern();
+  renderEntwurf();
+}
+
+/* ===== Entwurf ===== */
+async function entwurfSichern() {
+  E.produktname = $("#produktname").value;
+  E.hersteller = $("#hersteller").value;
+  E.ean = $("#ean").value;
+  E.notiz = $("#notiz").value;
+  try { await speichereEntwurf(E); } catch (e) { toast("Entwurf nicht gespeichert: " + e.message); }
+}
+function renderEntwurf() {
+  const box = $("#fotos");
+  box.innerHTML = E.fotos.map((f, i) => `
+    <div class="foto">
+      <img src="${f.thumb}" alt="Foto ${i + 1}">
+      <span class="nr">${i + 1}</span>
+      <button class="x" data-del="${f.id}" aria-label="Foto ${i + 1} entfernen">×</button>
+      <select data-rolle="${f.id}" aria-label="Inhalt von Foto ${i + 1}">
+        ${ROLLEN.map(([k, n]) => `<option value="${k}"${k === f.rolle ? " selected" : ""}>${n}</option>`).join("")}
+      </select>
+    </div>`).join("");
+  $("#fotosLeer").hidden = E.fotos.length > 0;
+  $("#produktname").value = E.produktname;
+  $("#hersteller").value = E.hersteller;
+  $("#ean").value = E.ean;
+  $("#notiz").value = E.notiz;
+  $("#kategorie").innerHTML = KATEGORIEN.map(([k, n]) =>
+    `<button type="button" data-kat="${k}" aria-pressed="${k === E.kategorie}">${esc(n)}</button>`).join("");
+  $("#btnSenden").disabled = E.fotos.length === 0;
+  $("#btnKamera").textContent = E.fotos.length ? "📷 Weiteres Foto" : "📷 Foto aufnehmen";
+}
+function renderHerstellerListe() {
+  $("#herstellerListe").innerHTML = ls.get(LS_HERSTELLER, []).map(h => `<option value="${esc(h)}">`).join("");
+}
+
+async function aufnahmeAbschliessen() {
+  await entwurfSichern();
+  if (E.fotos.length === 0) return;
+  const a = {
+    clientRef: uid(),
+    aufgenommen: new Date().toISOString(),
+    produktname: E.produktname.trim(),
+    hersteller: E.hersteller.trim(),
+    kategorie: E.kategorie,
+    ean: E.ean.replace(/\D/g, ""),
+    notiz: E.notiz.trim(),
+    fotos: E.fotos.map(f => ({ rolle: f.rolle, blob: f.blob, thumb: f.thumb })),
+    zustand: "wartet",
+    status: "", futtermittel: "", serverId: "", fehler: "",
+  };
+  try {
+    await speichereAufnahme(a);
+  } catch (e) {
+    toast("Nicht gespeichert: " + e.message);
+    return;
+  }
+  if (a.hersteller) {
+    const h = ls.get(LS_HERSTELLER, []).filter(x => x !== a.hersteller);
+    ls.set(LS_HERSTELLER, [a.hersteller, ...h].slice(0, 30));
+    renderHerstellerListe();
+  }
+  E = leererEntwurf();
+  await loescheEntwurf().catch(() => {});
+  renderEntwurf();
+  window.scrollTo(0, 0);
+  await ladeListe();
+  toast("Gespeichert – wird gesendet");
+  senden();
+}
+
+/* ===== Server ===== */
+class KeinZugang extends Error {}
+async function api(pfad, opt = {}) {
+  const ctrl = new AbortController();
+  const t = setTimeout(() => ctrl.abort(), opt.timeout || 20000);
+  const headers = Object.assign({}, opt.body ? { "Content-Type": "application/json" } : {});
+  const key = ls.get(LS_KEY, "");
+  if (key) headers["x-api-key"] = key;
+  try {
+    const res = await fetch(pfad, { method: opt.method || "GET", headers, body: opt.body, signal: ctrl.signal, cache: "no-store" });
+    if (res.status === 401) throw new KeinZugang("Zugangsschlüssel fehlt oder ist falsch");
+    let data = {};
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok || data.success === false) throw new Error(data.error || ("HTTP " + res.status));
+    return data;
+  } catch (e) {
+    if (e.name === "AbortError") throw new Error("Zeitüberschreitung");
+    throw e;
+  } finally {
+    clearTimeout(t);
+  }
+}
+const alsDataUrl = blob => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+async function senden() {
+  if (sendetGerade) return;
+  sendetGerade = true;
+  renderStatus();
+  try {
+    const offen = (await alleAufnahmen()).filter(a => a.zustand === "wartet")
+      .sort((x, y) => x.aufgenommen.localeCompare(y.aufgenommen));
+    for (const a of offen) {
+      try {
+        const fotos = [];
+        for (const f of a.fotos) fotos.push({ rolle: f.rolle, dataUrl: await alsDataUrl(f.blob) });
+        const body = JSON.stringify({
+          clientRef: a.clientRef, aufgenommen: a.aufgenommen, produktname: a.produktname,
+          hersteller: a.hersteller, kategorie: a.kategorie, ean: a.ean, notiz: a.notiz, fotos,
+        });
+        const data = await api("/api/etikett", { method: "POST", body, timeout: 120000 });
+        // Fotos liegen jetzt auf dem NAS: große Bilder auf dem Handy freigeben, Vorschau behalten
+        a.fotos = a.fotos.map(f => ({ rolle: f.rolle, thumb: f.thumb }));
+        a.zustand = "gesendet";
+        a.serverId = data.etikett.id;
+        a.status = data.etikett.status;
+        a.fehler = "";
+        await speichereAufnahme(a);
+        online = true; letzterFehler = "";
+      } catch (e) {
+        a.fehler = e.message;
+        await speichereAufnahme(a).catch(() => {});
+        if (e instanceof KeinZugang) { online = true; schluesselFragen(); }
+        else { online = false; letzterFehler = e.message; }
+        break;
+      }
+    }
+  } finally {
+    sendetGerade = false;
+    await ladeListe();
+  }
+  statusAbgleichen();
+}
+
+// Status der gesendeten Aufnahmen vom NAS holen (übernommen / verworfen)
+async function statusAbgleichen() {
+  const lokal = (await alleAufnahmen()).filter(a => a.zustand === "gesendet");
+  if (lokal.length === 0) { await pruefeVerbindung(); return; }
+  try {
+    const data = await api("/api/etiketten");
+    online = true; letzterFehler = "";
+    const nachRef = new Map(data.etiketten.map(e => [e.clientRef, e]));
+    for (const a of lokal) {
+      const s = nachRef.get(a.clientRef);
+      if (s && (s.status !== a.status || s.futtermittel !== a.futtermittel)) {
+        a.status = s.status; a.futtermittel = s.futtermittel || ""; a.status_am = s.status_am;
+        await speichereAufnahme(a);
+      }
+    }
+  } catch (e) {
+    if (e instanceof KeinZugang) { online = true; schluesselFragen(); }
+    else { online = false; letzterFehler = e.message; }
+  }
+  await ladeListe();
+}
+
+async function pruefeVerbindung() {
+  try {
+    const res = await fetch("/api/health", { cache: "no-store" });
+    online = res.ok;
+  } catch (e) {
+    online = false; letzterFehler = e.message;
+  }
+  renderStatus();
+}
+
+/* ===== Liste ===== */
+async function ladeListe() {
+  aufnahmen = await alleAufnahmen();
+  // Erledigte Aufnahmen nach 30 Tagen von selbst aus der Liste nehmen
+  const grenze = Date.now() - ERLEDIGT_BEHALTEN_MS;
+  for (const a of aufnahmen.filter(a => ["uebernommen", "verworfen"].includes(a.status) && Date.parse(a.status_am) < grenze)) {
+    await loescheAufnahme(a.clientRef).catch(() => {});
+  }
+  aufnahmen = aufnahmen.filter(a => !(["uebernommen", "verworfen"].includes(a.status) && Date.parse(a.status_am) < grenze))
+    .sort((x, y) => y.aufgenommen.localeCompare(x.aufgenommen));
+  renderListe();
+  renderStatus();
+}
+function badge(a) {
+  if (a.zustand === "wartet") return `<span class="badge wartet">Wartet auf Verbindung${a.fehler ? " · " + esc(a.fehler) : ""}</span>`;
+  if (a.status === "uebernommen") return `<span class="badge uebernommen">Übernommen${a.futtermittel ? ": " + esc(a.futtermittel) : ""}</span>`;
+  if (a.status === "verworfen") return `<span class="badge verworfen">Am PC verworfen</span>`;
+  return `<span class="badge neu">Auf dem NAS, noch nicht am PC</span>`;
+}
+function renderListe() {
+  const wartend = aufnahmen.filter(a => a.zustand === "wartet").length;
+  $("#tabListe").textContent = "Gesendet" + (aufnahmen.length ? ` (${aufnahmen.length})` : "") + (wartend ? " ⏳" : "");
+  if (aufnahmen.length === 0) {
+    $("#liste").innerHTML = `<p class="leer">Noch keine Aufnahmen.</p>`;
+    return;
+  }
+  $("#liste").innerHTML = aufnahmen.map(a => {
+    const titel = a.produktname || "(ohne Namen)";
+    const d = new Date(a.aufgenommen);
+    const wann = d.toLocaleDateString("de-AT") + " " + d.toLocaleTimeString("de-AT", { hour: "2-digit", minute: "2-digit" });
+    const teile = [a.hersteller, wann, a.fotos.length + (a.fotos.length === 1 ? " Foto" : " Fotos")].filter(Boolean);
+    const erledigt = ["uebernommen", "verworfen"].includes(a.status);
+    return `<div class="card eintrag">
+      <img src="${a.fotos[0] ? a.fotos[0].thumb : ""}" alt="">
+      <div>
+        <div class="titel">${esc(titel)}</div>
+        <div class="meta">${esc(teile.join(" · "))}</div>
+        ${badge(a)}
+        <div class="aktionen">
+          ${a.zustand === "wartet" ? `<button class="btn" data-senden="1">Jetzt senden</button><button class="btn danger" data-loeschen="${a.clientRef}">Löschen</button>` : ""}
+          ${erledigt ? `<button class="btn" data-loeschen="${a.clientRef}">Aus Liste entfernen</button>` : ""}
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+}
+
+/* ===== Status-Anzeige ===== */
+function renderStatus() {
+  const wartend = aufnahmen.filter(a => a.zustand === "wartet").length;
+  const pill = $("#status");
+  let txt, cls = "pill";
+  if (sendetGerade) { txt = "Sende …"; cls += " busy"; }
+  else if (online === false) { txt = "Offline" + (wartend ? ` · ${wartend} wartet` : ""); cls += " off"; }
+  else if (online === null) { txt = "…"; cls += " busy"; }
+  else txt = wartend ? `${wartend} wartet` : "NAS verbunden";
+  pill.className = cls;
+  pill.title = letzterFehler;
+  $("#statusText").textContent = txt;
+}
+let toastTimer = null;
+function toast(msg) {
+  const t = $("#toast");
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.hidden = true; }, 3500);
+}
+
+/* ===== Zugangsschlüssel ===== */
+function schluesselFragen() {
+  $("#keyInput").value = ls.get(LS_KEY, "");
+  $("#sheetKey").hidden = false;
+  $("#keyInput").focus();
+}
+$("#keySpeichern").addEventListener("click", () => {
+  ls.set(LS_KEY, $("#keyInput").value.trim());
+  $("#sheetKey").hidden = true;
+  senden();
+});
+$("#keyAbbrechen").addEventListener("click", () => { $("#sheetKey").hidden = true; });
+$("#btnSchluessel").addEventListener("click", schluesselFragen);
+
+/* ===== Ereignisse ===== */
+function zeigeTab(tab) {
+  document.querySelectorAll("[data-tab]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.tab === tab)));
+  $("#viewNeu").hidden = tab !== "neu";
+  $("#footerNeu").hidden = tab !== "neu";
+  $("#viewListe").hidden = tab !== "liste";
+  if (tab === "liste") statusAbgleichen();
+}
+document.querySelectorAll("[data-tab]").forEach(b => b.addEventListener("click", () => zeigeTab(b.dataset.tab)));
+
+$("#btnKamera").addEventListener("click", () => $("#inKamera").click());
+$("#btnGalerie").addEventListener("click", () => $("#inGalerie").click());
+for (const id of ["#inKamera", "#inGalerie"]) {
+  $(id).addEventListener("change", async ev => {
+    const files = Array.from(ev.target.files || []);
+    ev.target.value = "";
+    if (files.length) await fotosHinzufuegen(files);
+  });
+}
+$("#fotos").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-del]");
+  if (!b) return;
+  E.fotos = E.fotos.filter(f => f.id !== b.dataset.del);
+  await entwurfSichern();
+  renderEntwurf();
+});
+$("#fotos").addEventListener("change", async ev => {
+  const s = ev.target.closest("[data-rolle]");
+  if (!s) return;
+  const f = E.fotos.find(x => x.id === s.dataset.rolle);
+  if (f) f.rolle = s.value;
+  await entwurfSichern();
+});
+$("#kategorie").addEventListener("click", async ev => {
+  const b = ev.target.closest("[data-kat]");
+  if (!b) return;
+  E.kategorie = E.kategorie === b.dataset.kat ? "" : b.dataset.kat;
+  await entwurfSichern();
+  renderEntwurf();
+});
+for (const id of ["#produktname", "#hersteller", "#ean", "#notiz"]) {
+  $(id).addEventListener("change", entwurfSichern);
+}
+$("#btnSenden").addEventListener("click", aufnahmeAbschliessen);
+$("#btnVerwerfen").addEventListener("click", async () => {
+  if (E.fotos.length === 0 && !$("#produktname").value && !$("#notiz").value) return;
+  if (!confirm("Aufnahme verwerfen? Fotos und Angaben gehen verloren.")) return;
+  E = leererEntwurf();
+  await loescheEntwurf().catch(() => {});
+  renderEntwurf();
+});
+$("#liste").addEventListener("click", async ev => {
+  if (ev.target.closest("[data-senden]")) { senden(); return; }
+  const b = ev.target.closest("[data-loeschen]");
+  if (!b) return;
+  const a = aufnahmen.find(x => x.clientRef === b.dataset.loeschen);
+  if (a && a.zustand === "wartet" && !confirm("Diese Aufnahme wurde noch nicht gesendet. Wirklich löschen?")) return;
+  await loescheAufnahme(b.dataset.loeschen);
+  await ladeListe();
+});
+$("#btnAktualisieren").addEventListener("click", () => { senden(); });
+
+window.addEventListener("online", () => senden());
+window.addEventListener("offline", () => { online = false; renderStatus(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") senden(); });
+setInterval(() => {
+  if (document.visibilityState === "visible" && aufnahmen.some(a => a.zustand === "wartet")) senden();
+}, 60000);
+
+/* ===== Start ===== */
+(async () => {
+  renderHerstellerListe();
+  renderEntwurf();
+  renderStatus();
+  try {
+    const gesichert = await ladeEntwurf();
+    if (gesichert) E = Object.assign(leererEntwurf(), gesichert);
+  } catch (e) {
+    toast("Speicher nicht verfügbar: " + e.message);
+  }
+  renderEntwurf();
+  await ladeListe().catch(() => {});
+  if (location.hash === "#liste") zeigeTab("liste");
+  senden();
+})();
+
+// Offline-Oberfläche: Chrome registriert den Service Worker nur über HTTPS
+// (Stufe 4: Tailscale-HTTPS). Über http:// läuft die App trotzdem, nur nicht ohne Netz öffnen.
+if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/etiketten/sw.js", { scope: "/etiketten/" }).catch(() => {}); }
+</script>
+</body>
+</html>

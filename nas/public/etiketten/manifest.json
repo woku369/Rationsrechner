@@ -1,0 +1,16 @@
+{
+  "name": "Rationsrechner Etiketten",
+  "short_name": "Etiketten",
+  "description": "Etiketten von Futtersäcken, Mineral- und Zusatzfutter fotografieren und an den Rationsrechner am PC schicken",
+  "start_url": "/etiketten/",
+  "scope": "/etiketten/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#eef0f3",
+  "theme_color": "#2e4057",
+  "lang": "de",
+  "icons": [
+    { "src": "/etiketten/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/etiketten/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
